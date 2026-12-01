@@ -133,16 +133,20 @@ def fixed_evidence_access(browser, dist):
 
     script = (SCRIPTS/'analysis_fixed_access.js').read_text()
     results = {}
-    with browser_site(dist) as (facts,restore,verify_snapshot):
-        for mode in ('grouped-layout','withdraw-document','switch-project','expire-session','withdraw-project','withdraw-photo','switch-photo-project'):
-            browser.open(mode)
-            try:
-                result = browser.run(mode,script,facts,mode)
-                verify(type(result) is dict, f'Missing fixed evidence access receipt for {mode}')
-                results[mode] = result
-            finally:
-                restore()
-        verify_snapshot()
+    phases = [('grouped-layout','withdraw-document','switch-project','expire-session','withdraw-project',
+               'withdraw-photo','switch-photo-project'),
+              ('photo-before-document-workbench','photo-before-document-cockpit')]
+    for modes in phases:
+        with browser_site(dist) as (facts,restore,verify_snapshot):
+            for mode in modes:
+                browser.open(mode)
+                try:
+                    result = browser.run(mode,script,facts,mode)
+                    verify(type(result) is dict, f'Missing fixed evidence access receipt for {mode}')
+                    results[mode] = result
+                finally:
+                    restore()
+            verify_snapshot()
     with browser_site(dist) as (facts, _, _):
         mode = 'workbench-defaults-and-group'
         browser.open(mode)

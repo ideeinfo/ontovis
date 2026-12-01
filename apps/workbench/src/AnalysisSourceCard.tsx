@@ -75,9 +75,9 @@ export const AnalysisSourceCard=memo(function AnalysisSourceCard({card,sources,e
   },[sources,ref.id,ref.revision,checkFixedAccess]);
   useEffect(()=>{let live=true;setDetail(null);setAuthorized('');setImage(null);setError(false);setSlow(false);setCancelled(false);setImagePending(false);setImageError(false);
     const timer=setTimeout(()=>{if(live)setSlow(true);},3000);
-    void sources.detail(ref).then(value=>{if(live){setDetail(value);setAuthorized(authorizationKey);onAvailability?.(ref.id,value.availability);if(value.source?.samples)onTrend?.(card.id,value.source as SimulatedTrend);}}).catch(()=>{if(live){setError(true);onAvailability?.(ref.id,'unavailable');}}).finally(()=>clearTimeout(timer));
+    void sources.detail(ref,active&&card.kind==='photo').then(value=>{if(live){setDetail(value);setAuthorized(authorizationKey);onAvailability?.(ref.id,value.availability);if(value.source?.samples)onTrend?.(card.id,value.source as SimulatedTrend);}}).catch(()=>{if(live){setError(true);onAvailability?.(ref.id,'unavailable');}}).finally(()=>clearTimeout(timer));
     return()=>{live=false;clearTimeout(timer);};
-  },[sources,ref.id,ref.revision,retry,active]);
+  },[sources,ref.id,ref.revision,retry,active,card.kind]);
   useEffect(()=>{let live=true;const abort=new AbortController();if(cancelled||authorized!==authorizationKey||!active||detail?.availability!=='available'||!['photo','drawing','document'].includes(card.kind)||full&&['drawing','document'].includes(card.kind))return;
     setImagePending(true);setImageError(false);setSlow(false);
     const timer=setTimeout(()=>{if(live)setSlow(true);},3000);

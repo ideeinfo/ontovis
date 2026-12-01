@@ -1,6 +1,7 @@
 """Serve fixed synthetic evidence and real project/session authorization."""
 from contextlib import contextmanager
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 from threading import Event
@@ -22,7 +23,7 @@ from tests.work_order_13002_fixture import EndToEnd, PROJECT, serve_workbench
 
 
 @contextmanager
-def browser_site(public: Path):
+def browser_site(public: Path, *, photo_jpeg: bytes | None = None):
     fixture = EndToEnd()
     fixture.setUpClass()
     try:
@@ -37,9 +38,16 @@ def browser_site(public: Path):
         original = source.request
         fixed = DocumentReader()
         photo = DocumentReader()
+        if photo_jpeg is None:
+            from PIL import Image
+            buffer = BytesIO()
+            with Image.new('RGB', (1280, 960), (68, 112, 124)) as sample_photo:
+                sample_photo.save(buffer, format='JPEG')
+            photo_jpeg = buffer.getvalue()
+        photo_file = dict(content=photo_jpeg, mediaType='image/jpeg', sha256=sha256(photo_jpeg).hexdigest())
         photo_id, photo_version = str(uuid4()), str(uuid4())
         photo.document.update(id=photo_id, kind='photo', name='Q-23 合成固定照片', current_version_id=photo_version)
-        photo.version.update(id=photo_version, document_id=photo_id, preview_kind='image')
+        photo.version.update(id=photo_version, document_id=photo_id, preview_kind='image', source_sha256=photo_file['sha256'])
         sample = identity('13003')
         def project_object(uid, title, tag, kind):
             return dict(entityUid=uid,entityRevision='object:1',lifecycle='active',objectScope='definition',
@@ -162,7 +170,7 @@ def browser_site(public: Path):
             assert payload['evidenceRef'] in ('location:supply-1','location:supply-2')
             return PNG
 
-        with patch.object(source,'document_page',lambda *_args,**_kw:img,create=True), \
+        with patch.object(source,'document_page',lambda _account,_path,*,photo=False:photo_file if photo else img,create=True), \
                 patch.object(source,'source_bytes',lambda *_args,**_kw:pdf,create=True), \
                 patch.object(source,'image',side_effect=drawing_preview,create=True), \
                 patch('apps.api.analysis_media.drawing_image',return_value=img):

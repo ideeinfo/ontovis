@@ -20,7 +20,9 @@ async (page, facts, phase) => {
     const release = new Promise(resolve=>{deliver=resolve;});
     const matches = url=>url.pathname===root+suffix;
     const handler = async route => {
-      if(route.request().postDataJSON()?.evidenceRefId!==ref)return route.continue();
+      const body=route.request().postDataJSON();
+      const matched=suffix==='batch'?body?.evidenceRefIds?.includes(ref):body?.evidenceRefId===ref;
+      if(!matched)return route.continue();
       const response = await route.fetch({maxRetries:0});
       took(response.status());
       await release;
@@ -52,7 +54,9 @@ async (page, facts, phase) => {
   await page.getByRole('button',{name:/^Q-26 固定资料试验 Demo-PDS/}).click();
   await button('进入项目').click();
   const photoPhase=phase==='withdraw-photo'||phase==='switch-photo-project';
-  const cockpit = phase==='grouped-layout'||phase==='expire-session'||phase==='withdraw-project'||phase==='withdraw-photo';
+  const slowDocument=phase==='photo-before-document-workbench'||phase==='photo-before-document-cockpit';
+  const cockpit = ['grouped-layout','expire-session','withdraw-project','withdraw-photo','photo-before-document-cockpit'].includes(phase);
+  const heldDocument=slowDocument?await hold('batch',facts.cards.document.ref):null;
   const heldDrawing=phase==='switch-project'?await hold('content',facts.cards.drawing.ref):null;
   let canvas;
   if(cockpit){
@@ -67,8 +71,22 @@ async (page, facts, phase) => {
   }else{
     await button('分析画布').click();
     canvas = page.getByRole('region',{name:'分析工作空间'});
-    await canvas.locator('.ad-list-items .ov-list-main').filter({hasText:title}).click();
+    if(slowDocument)await canvas.locator('.ad-list-items [aria-current="page"]').filter({hasText:title}).waitFor();
+    else await canvas.locator('.ad-list-items .ov-list-main').filter({hasText:title}).click();
     await button('适应全部',canvas).click();
+  }
+  if(heldDocument){
+    const preview=kind=>canvas.locator('[data-card-id="'+facts.cards[kind].id+'"] .ac-photo-view img');
+    try{
+      check(await heldDocument.captured()===200,'The protected document metadata was not held');
+      await preview('photo').waitFor({timeout:10000});
+      const size=await preview('photo').evaluate(async img=>{await img.decode();return [img.naturalWidth,img.naturalHeight];});
+      check(size[0]===1280&&size[1]===960&&await preview('document').count()===0,'Photo did not render independently');
+      heldDocument.deliver();
+      await heldDocument.done();
+      await preview('document').waitFor();
+      return {photoWhileDocumentPending:true,documentResumed:true,photoPixels:size};
+    }finally{await heldDocument.close();}
   }
   if(phase==='workbench-defaults-and-group'){
     const tools=canvas.locator('.ad-tools');

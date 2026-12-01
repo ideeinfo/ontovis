@@ -78,9 +78,13 @@ export function setCardPreviewCollapsed(current:ReadonlySet<string>,id:string,co
 // mount/open; only fixed bytes are reused after that read. Nothing is persisted.
 
 type FileTransfer={abort:AbortController;foreground:boolean;refId:string};
+type PendingDetail={
+  photoPreview:boolean;
+  listeners:{resolve:(value:EvidenceDetail)=>void;reject:(error:unknown)=>void}[];
+};
 
 export class AnalysisSources{
-  private pending=new Map<string,{resolve:(value:EvidenceDetail)=>void;reject:(error:unknown)=>void}[]>();
+  private pending=new Map<string,PendingDetail>();
   private scheduled=false;private disposed=false;private controllers=new Set<AbortController>();
   private files=new Map<string,{url:string;bytes:number;refId:string}>();
   private inflight=new Map<string,{promise:Promise<string>;transfer:FileTransfer;users:number}>();
@@ -145,33 +149,46 @@ export class AnalysisSources{
     const [queued]=this.fileQueue.splice(Math.max(0,next),1);
     if(queued)queued.start();else this.fileCount--;
   }
-  detail(ref:SourceRef):Promise<EvidenceDetail>{
+  detail(ref:SourceRef,photoPreview=false):Promise<EvidenceDetail>{
     return new Promise((resolve,reject)=>{
       try{this.guard();}catch(error){reject(error);return;}
-      const group=this.pending.get(ref.id)||[];group.push({resolve,reject});this.pending.set(ref.id,group);
+      const group:PendingDetail=this.pending.get(ref.id)??{photoPreview,listeners:[]};
+      group.photoPreview ||= photoPreview;
+      group.listeners.push({resolve,reject});
+      this.pending.set(ref.id,group);
       if(!this.scheduled){this.scheduled=true;queueMicrotask(()=>void this.flush());}
     });
   }
-  private async flush(){
-    this.scheduled=false;const entries=[...this.pending];this.pending.clear();
-    for(let start=0;start<entries.length;start+=12){const batch=entries.slice(start,start+12);
-      void (async()=>{let acquired=false;const abort=new AbortController();this.controllers.add(abort);
-        try{await this.detailSlot();acquired=true;this.guard();
-          const previous=new Map(batch.map(([id])=>[id,this.unavailable.get(id)]));
-          const result=await this.api.request<{items:EvidenceDetail[]}>(ANALYSIS_ROOT+'/evidence/batch',
-          {analysisSessionId:this.sessionId,evidenceRefIds:batch.map(([id])=>id)},abort.signal);
-          this.guard();
-          for(const [id,listeners] of batch){
-            const item=result.items.find(row=>row.evidenceRefId===id);if(!item)throw new Error('资料读取结果不完整');
-            const denied=this.unavailable.get(id);
-            if(denied&&denied!==previous.get(id)){listeners.forEach(listener=>listener.resolve(denied));continue;}
-            if(item.availability==='available')this.unavailable.delete(id);else this.withdraw(id,item);
-            listeners.forEach(listener=>listener.resolve(item));
-          }
-        }catch(error){batch.forEach(([,listeners])=>listeners.forEach(listener=>listener.reject(error)));}
-        finally{this.controllers.delete(abort);if(acquired)this.releaseDetailSlot();}
-      })();
+  private flush(){
+    this.scheduled=false;
+    const entries=[...this.pending];this.pending.clear();
+    // A slow document in the same HTTP response would also hold the photo's read permission.
+    const photos=entries.filter(([,entry])=>entry.photoPreview);
+    const others=entries.filter(([,entry])=>!entry.photoPreview);
+    for(let start=0;start<Math.max(photos.length,others.length);start+=12){
+      if(start<photos.length)void this.fetchDetails(photos.slice(start,start+12));
+      if(start<others.length)void this.fetchDetails(others.slice(start,start+12));
     }
+  }
+  private async fetchDetails(batch:[string,PendingDetail][]){
+    let acquired=false;
+    const abort=new AbortController();this.controllers.add(abort);
+    try{
+      await this.detailSlot();acquired=true;this.guard();
+      const ids=batch.map(([id])=>id),previous=new Map(ids.map(id=>[id,this.unavailable.get(id)]));
+      const result=await this.api.request<{items:EvidenceDetail[]}>(ANALYSIS_ROOT+'/evidence/batch',
+        {analysisSessionId:this.sessionId,evidenceRefIds:ids},abort.signal);
+      this.guard();
+      for(const [id,{listeners}] of batch){
+        const item=result.items.find(row=>row.evidenceRefId===id);
+        if(!item)throw new Error('资料读取结果不完整');
+        const denied=this.unavailable.get(id);
+        if(denied&&denied!==previous.get(id)){listeners.forEach(listener=>listener.resolve(denied));continue;}
+        if(item.availability==='available')this.unavailable.delete(id);else this.withdraw(id,item);
+        listeners.forEach(listener=>listener.resolve(item));
+      }
+    }catch(error){batch.forEach(([,entry])=>entry.listeners.forEach(listener=>listener.reject(error)));}
+    finally{this.controllers.delete(abort);if(acquired)this.releaseDetailSlot();}
   }
   async preview(ref:SourceRef,options:Record<string,string|number>={},signal?:AbortSignal):Promise<SourcePreview>{
     await this.detailSlot();
@@ -241,6 +258,6 @@ export class AnalysisSources{
     this.inflight.forEach(entry=>entry.transfer.abort.abort());this.inflight.clear();
     this.decoded.forEach(image=>{image.src='';});this.decoded.clear();
     this.files.forEach(row=>URL.revokeObjectURL(row.url));this.files.clear();
-    const error=new DOMException('Closed','AbortError');this.pending.forEach(rows=>rows.forEach(row=>row.reject(error)));this.pending.clear();
+    const error=new DOMException('Closed','AbortError');this.pending.forEach(entry=>entry.listeners.forEach(row=>row.reject(error)));this.pending.clear();
     this.lightQueue.splice(0).forEach(done=>done());this.unavailable.clear();this.listeners.clear();}
 }

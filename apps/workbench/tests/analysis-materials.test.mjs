@@ -89,6 +89,55 @@ test('two photo regions share bytes while every metadata open remains authorized
  sources.dispose();await assert.rejects(sources.file(one,source),{name:'AbortError'});
 });
 
+test('visible photos can obtain read access while other card metadata is still pending',async()=>{
+ const requests=[];
+ const sources=new AnalysisSources({request:(_path,body)=>new Promise(resolve=>{
+  requests.push({ids:body.evidenceRefIds,finish:()=>resolve({items:body.evidenceRefIds.map(id=>({
+   evidenceRefId:id,availability:'available'
+  }))})});
+ })},'session');
+ const read=(id,preview=false)=>sources.detail({id,revision:'fixed'},preview);
+ const first=read('photo'),document=read('document'),opened=read('photo',true);
+ const collapsed=read('collapsed'),second=read('second-photo',true);
+ const pending=Promise.allSettled([first,document,opened,collapsed,second]);
+ try{
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(requests.map(r=>r.ids),[['photo','second-photo'],['document','collapsed']]);
+  requests[0].finish();
+  assert.equal(await first,await opened);
+  assert.equal((await second).evidenceRefId,'second-photo');
+  requests[1].finish();
+  assert.equal((await document).evidenceRefId,'document');
+  assert.equal((await collapsed).evidenceRefId,'collapsed');
+  const reopened=read('photo',true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(requests[2].ids,['photo']);
+  requests[2].finish();
+  assert.equal((await reopened).availability,'available');
+ }finally{requests.forEach(r=>r.finish());sources.dispose();await pending;}
+});
+
+test('a canvas of photos still starts the document read before all photo batches finish',async()=>{
+ const requests=[];
+ let releasePhotos;
+ const photosPending=new Promise(resolve=>{releasePhotos=resolve;});
+ const sources=new AnalysisSources({request:async(_path,{evidenceRefIds})=>{
+  requests.push(evidenceRefIds);
+  if(!evidenceRefIds.includes('document'))await photosPending;
+  return {items:evidenceRefIds.map(id=>({evidenceRefId:id,availability:'available'}))};
+ }},'session');
+ const photos=Array.from({length:49},(_,index)=>sources.detail({id:'photo-'+index,revision:'fixed'},true));
+ const document=sources.detail({id:'document',revision:'fixed'});
+ try{
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(requests[1],['document']);
+  assert.equal((await document).availability,'available');
+  releasePhotos();
+  assert.equal((await Promise.all(photos)).length,49);
+  assert.ok(requests.every(ids=>ids.length<=12));
+ }finally{releasePhotos();await Promise.allSettled([...photos,document]);sources.dispose();}
+});
+
 test('canceling one shared image consumer leaves the other alive; closing cancels queued work',async()=>{
  let resolve,signal,calls=0;const api={request:async(_path,_body,abort)=>{calls++;signal=abort;return await new Promise(done=>{resolve=done;});}};
  const sources=new AnalysisSources(api,'session'),ref={id:'image',revision:'fixed'},abort=new AbortController();
