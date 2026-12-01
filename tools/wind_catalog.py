@@ -18,6 +18,9 @@ import urllib.request
 
 EMODNET = 'https://ows.emodnet-humanactivities.eu/wfs'
 REPD = 'https://www.gov.uk/government/publications/renewable-energy-planning-database-quarterly-extract'
+OSTN15_FILE = 'uk_os_OSTN15_NTv2_OSGBtoETRS.tif'
+OSTN15_URL = 'https://cdn.proj.org/' + OSTN15_FILE
+OSTN15_SHA256 = '5d6ed64d2119952c4c559fa1fccbc594b6520fc3ec3ef2fc10be13202c4384fa'
 SOURCES = {
     'emodnet': dict(metadata='https://emodnet.ec.europa.eu/geonetwork/srv/api/records/8201070b-4b0b-4d54-8910-abcea5dce57f', license='https://creativecommons.org/licenses/by/4.0/', attribution='EMODnet Human Activities / CETMAR, Energy, Wind Farms. CC BY 4.0.'),
     'repd': dict(metadata=REPD, license='https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/', attribution='Contains public sector information licensed under the Open Government Licence v3.0. Department for Energy Security and Net Zero / REPD.'),
@@ -50,6 +53,72 @@ def discover_repd(page: bytes) -> str:
     if len(candidates) != 1:
         raise ValueError(f'Expected one current official REPD CSV, found {len(candidates)}')
     return candidates[0]
+
+
+def repd_workbook_url(page, csv_url):
+    parser = Links()
+    parser.feed(page.decode('utf-8'))
+    name = Path(urllib.parse.urlsplit(csv_url).path).with_suffix('.xlsx').name.casefold()
+    matches = set()
+    for link in parser.urls:
+        url = urllib.parse.urlsplit(link)
+        if (url.scheme == 'https' and url.netloc == 'assets.publishing.service.gov.uk'
+                and Path(url.path).name.casefold() == name):
+            matches.add(link)
+    return matches.pop() if len(matches) == 1 else None
+
+
+def repd_defines_british_grid(workbook):
+    from openpyxl import load_workbook
+
+    book = load_workbook(io.BytesIO(workbook), read_only=True, data_only=True)
+    try:
+        if 'Definition Sheet' not in book.sheetnames:
+            return False
+        definitions = {}
+        for row in book['Definition Sheet'].values:
+            for i, field in enumerate(row):
+                if field in ('X-coordinate', 'Y-coordinate'):
+                    description = next((str(value).strip().casefold() for value in row[i+1:] if value), '')
+                    if field in definitions and definitions[field] != description:
+                        return False
+                    definitions[field] = description
+        statement = 'x & y coordinates for development site in british national grid'
+        return definitions.get('X-coordinate') == statement and definitions.get('Y-coordinate') in ('', statement)
+    finally:
+        book.close()
+
+
+def repd_grid_transformer(grid_dir):
+    from pyproj import Transformer, datadir
+
+    datadir.append_data_dir(str(grid_dir.resolve()))
+    return Transformer.from_crs('EPSG:27700', 'OGC:CRS84', always_xy=True,
+                                allow_ballpark=False, only_best=True, accuracy=1)
+
+
+def repd_point(row, transformer, issues):
+    if transformer is None:
+        issues.append('grid_crs_unverified')
+        return None
+    if row['Country'].strip() not in ('England', 'Scotland', 'Wales'):
+        issues.append('outside_verified_grid_area')
+        return None
+    try:
+        easting, northing = (float(row[field]) for field in ('X-coordinate', 'Y-coordinate'))
+    except (ValueError, TypeError):
+        issues.append('invalid_source_grid')
+        return None
+    if not all(map(math.isfinite, (easting, northing))) or (abs(easting) <= 180 and abs(northing) <= 90):
+        issues.append('invalid_source_grid')
+        return None
+    lon, lat = transformer.transform(easting, northing)
+    if math.isfinite(lon) and math.isfinite(lat):
+        area = transformer.area_of_use
+        if area and area.west <= lon <= area.east and area.south <= lat <= area.north:
+            return {'type': 'Point', 'coordinates': [round(lon, 6), round(lat, 6)]}
+    issues.append('outside_verified_grid_area')
+    return None
 
 
 def wfs_pages(layer: str, getter=fetch, page_size=100):
@@ -137,7 +206,7 @@ def emodnet_record(layer, feature):
     return dict(source='emodnet', layer=layer, source_id=str(feature['id']), name=p.get('name') or '', country=p.get('country'), status=p.get('status'), installation=p.get('type_inst'), capacity_mw=numeric(p.get('power_mw'), issues, 'capacity'), turbine_count=numeric(p.get('n_turbines'), issues, 'turbine_count', True), source_updated=str(p.get('updateyear') or ''), coordinate_quality='source_site_point' if layer == 'windfarms' else 'source_site_boundary', geometry=geometry, bounds=bounds, raw=p, issues=issues)
 
 
-def repd_records(raw, *, identical_duplicates=None):
+def repd_records(raw, *, identical_duplicates=None, transformer=None):
     try:
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
@@ -161,11 +230,11 @@ def repd_records(raw, *, identical_duplicates=None):
                 identical_duplicates.append(fid)
             continue
         seen[fid] = row
-        issues = ['grid_crs_unverified']
+        issues = []
+        geometry = repd_point(row, transformer, issues)
         if not row['Site Name'].strip():
             issues.append('missing_name')
-        # X/Y are source grid values, never interpreted as decimal longitude/latitude.
-        yield dict(source='repd', layer='wind', source_id=fid, name=row['Site Name'], country=row['Country'], status=row['Development Status'], installation=tech, capacity_mw=numeric(row['Installed Capacity (MWelec)'], issues, 'capacity'), turbine_count=numeric(row['No. of Turbines'], issues, 'turbine_count', True), source_updated=row.get('Record Last Updated (dd/mm/yyyy)', ''), coordinate_quality='unresolved_source_grid', geometry=None, bounds=None, raw=row, issues=issues)
+        yield dict(source='repd', layer='wind', source_id=fid, name=row['Site Name'], country=row['Country'], status=row['Development Status'], installation=tech, capacity_mw=numeric(row['Installed Capacity (MWelec)'], issues, 'capacity'), turbine_count=numeric(row['No. of Turbines'], issues, 'turbine_count', True), source_updated=row.get('Record Last Updated (dd/mm/yyyy)', ''), coordinate_quality='source_site_point' if geometry else 'unresolved_source_grid', geometry=geometry, bounds=geometry_bounds(geometry), raw=row, issues=issues)
     if not seen:
         raise ValueError('No wind records found; possible REPD domain/schema change')
 
@@ -192,7 +261,7 @@ def write_database(path: Path, records, manifest):
         db.close()
 
 
-def collect(destination: Path, getter=fetch):
+def collect(destination: Path, getter=fetch, *, locate_repd=False):
     # Refuse overwrite: failure never replaces an earlier usable batch.
     destination.mkdir(parents=True, exist_ok=False)
     raw_dir = destination / 'raw'
@@ -213,7 +282,26 @@ def collect(destination: Path, getter=fetch):
         raw = getter(csv_url)
         save('repd.csv', csv_url, raw)
         identical_duplicates = []
-        records.extend(repd_records(raw, identical_duplicates=identical_duplicates))
+        transformer = None
+        if locate_repd:
+            workbook_url = repd_workbook_url(page, csv_url)
+            if workbook_url:
+                workbook = getter(workbook_url)
+                save('repd.xlsx', workbook_url, workbook)
+                if repd_defines_british_grid(workbook):
+                    grid = getter(OSTN15_URL)
+                    if hashlib.sha256(grid).hexdigest() != OSTN15_SHA256:
+                        raise ValueError('OSTN15 transformation grid differs from the verified release')
+                    save(OSTN15_FILE, OSTN15_URL, grid)
+                    transformer = repd_grid_transformer(raw_dir)
+            manifest['repd_grid'] = {'verified': transformer is not None, 'definitionsUrl': workbook_url}
+            if transformer is not None:
+                from pyproj import proj_version_str
+                manifest['repd_grid'].update(sourceCrs='EPSG:27700', targetCrs='OGC:CRS84',
+                                             projVersion=proj_version_str,
+                                             gridUrl=OSTN15_URL, gridSha256=OSTN15_SHA256,
+                                             definitionsSha256=hashlib.sha256(workbook).hexdigest())
+        records.extend(repd_records(raw, identical_duplicates=identical_duplicates, transformer=transformer))
         manifest['repd_identical_duplicates'] = identical_duplicates
         counts = write_database(destination / 'catalog.sqlite', records, manifest)
         manifest.update(state='complete', observations=len(records), counts=[dict(source=s,layer=l,count=n) for s,l,n in counts], issue_records=sum(bool(r['issues']) for r in records), mapped_geometries=sum(bool(r['geometry']) for r in records), repd_release=csv_url.rsplit('/',1)[-1])
@@ -233,9 +321,10 @@ def collect(destination: Path, getter=fetch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True, help='New batch directory (must not exist)')
+    parser.add_argument('--locate-repd', action='store_true', help='Verify the matching REPD workbook and convert supported site coordinates')
     args = parser.parse_args()
     try:
-        result = collect(args.output)
+        result = collect(args.output, locate_repd=args.locate_repd)
     except Exception as exc:
         print('Collection failed: ' + str(exc), file=sys.stderr)
         return 1

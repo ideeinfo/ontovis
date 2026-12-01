@@ -2,16 +2,17 @@
 
 ## 风场目录采集
 
-在ONTOVis根目录执行：
+在 ONTOVis 根目录的新虚拟环境中运行以下命令。启用 `--locate-repd` 时需要安装两项采集依赖。
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 tools/wind_catalog.py --output output/wind-catalog-20261027/batch-01
+python3 -m pip install -r tools/requirements-catalog.txt
+python3 -m unittest tests.test_wind_catalog tests.test_regional_catalog
+python3 tools/wind_catalog.py --locate-repd --output "output/wind-catalog-$(date +%Y%m%d)/batch-01"
 ```
 
-只从固定官方EMODnet WFS与REPD发布页读取。新输出目录不能已存在；成功产生`manifest.json`、`catalog.sqlite`、`observations.jsonl`与`raw/`；失败非零退出并标记failed，不替换旧数据。输出受`.gitignore`排除。
+采集读取 EMODnet WFS 和英国政府发布的 REPD。坐标转换另核对同批工作簿的字段定义，并从 PROJ 数据分发站读取固定摘要的 Ordnance Survey OSTN15 格网。只有适用地区及转换范围内的有效坐标可以用于场址定位。省略 `--locate-repd` 时仍可仅采集原始格网。请为每个批次指定新的输出目录。
 
-详见[采集设计](../docs/design/风场数据库与数据采集设计.md)。当前未实现GEM文件导入、跨源去重、REPD坐标转换、生产服务和调度。来源观测不等于唯一风场，不修改OntoBase工程数据。
+结果包括 `manifest.json`、`catalog.sqlite`、`observations.jsonl` 和 `raw/`。固定批次的发布与回退见[区域目录读取契约](../docs/contracts/区域目录读取契约.md)。全球目录、跨源归并与工程项目对应见[采集设计](../docs/design/风场数据库与数据采集设计.md)。
 
 ## PREP-02 模型只读核验
 

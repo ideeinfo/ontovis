@@ -1,5 +1,7 @@
 import importlib.util
+import io
 import json
+from types import SimpleNamespace
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -41,6 +43,59 @@ class CatalogTests(unittest.TestCase):
         self.assertIsNone(row['geometry'])
         self.assertEqual(row['raw']['X-coordinate'],'300000')
         self.assertIn('grid_crs_unverified',row['issues'])
+    def test_workbook_must_match_the_csv_release_and_official_host(self):
+        host='https://assets.publishing.service.gov.uk'
+        csv=host+'/media/a/REPD_Publication_Q3_2026.csv'
+        correct=host+'/media/b/REPD_Publication_Q3_2026.xlsx'
+        others=[host+'/media/c/REPD_Publication_Q2_2026.xlsx',
+                correct.replace(host,'https://other.example'),correct.replace('https:', 'http:')]
+        page=lambda urls: ''.join(f'<a href="{value}">File</a>' for value in urls).encode()
+        self.assertIsNone(c.repd_workbook_url(page(others),csv))
+        self.assertEqual(c.repd_workbook_url(page(others+[correct,correct]),csv),correct)
+        self.assertIsNone(c.repd_workbook_url(page([correct,correct.replace('/b/', '/d/')]),csv))
+    @unittest.skipUnless(importlib.util.find_spec('openpyxl'), 'install the optional catalog dependencies')
+    def test_definition_sheet_names_both_axes_and_the_grid(self):
+        from openpyxl import Workbook
+        def workbook(x,y=None,conflicting=False):
+            book=Workbook()
+            sheet=book.active
+            sheet.title='Definition Sheet'
+            sheet.append([None,None,None,'X-coordinate',x])
+            sheet.append([None,None,None,'Y-coordinate',y])
+            if conflicting:
+                sheet.append([None,None,None,'X-coordinate','Unknown coordinate system'])
+                sheet.append([None,None,None,'X-coordinate',x])
+            stream=io.BytesIO()
+            book.save(stream)
+            book.close()
+            return stream.getvalue()
+        description='X & Y coordinates for development site in British National Grid'
+        self.assertTrue(c.repd_defines_british_grid(workbook(description)))
+        self.assertFalse(c.repd_defines_british_grid(workbook('uncertain grid')))
+        self.assertFalse(c.repd_defines_british_grid(workbook(description,'WGS84 latitude')))
+        self.assertFalse(c.repd_defines_british_grid(workbook(description,conflicting=True)))
+    def test_grid_coverage_missing_and_invalid_values(self):
+        calls=[]
+        def transform(x,y):
+            calls.append((x,y))
+            return 1.716075276,52.658006153
+        projection=SimpleNamespace(transform=transform,area_of_use=SimpleNamespace(west=-9,south=49.75,east=2.01,north=61.01))
+        row={'Country':'England','X-coordinate':'651409.903','Y-coordinate':'\t313177.270'}
+        issues=[]
+        self.assertEqual(c.repd_point(row,projection,issues),{'type':'Point','coordinates':[1.716075,52.658006]})
+        self.assertEqual(calls,[(651409.903,313177.27)])
+        for extra,reason in [({'Country':'Northern Ireland'},'outside_verified_grid_area'),
+                             ({'X-coordinate':'NaN'},'invalid_source_grid'),
+                             ({'Y-coordinate':''},'invalid_source_grid'),
+                             ({'X-coordinate':'-4','Y-coordinate':'52'},'invalid_source_grid')]:
+            issues=[]
+            self.assertIsNone(c.repd_point(row|extra,projection,issues))
+            self.assertEqual(issues,[reason])
+        for lon,lat in [(float('inf'),float('inf')),(32,52)]:
+            projection.transform=lambda x,y:(lon,lat)
+            issues=[]
+            self.assertIsNone(c.repd_point(row,projection,issues))
+            self.assertEqual(issues,['outside_verified_grid_area'])
     def test_repd_equal_duplicates_are_recorded_and_conflicts_are_rejected(self):
         header=b'Ref ID,Site Name,Technology Type,Country,X-coordinate,Y-coordinate,Installed Capacity (MWelec),Development Status,No. of Turbines\n'
         row=b'1,Farm,Wind Onshore,England,300000,400000,10,Operational,4\n'

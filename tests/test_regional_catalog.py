@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import sqlite3
 import unittest
 
 from apps.api.authority import PreviewError
@@ -69,3 +70,24 @@ class RegionalCatalogTests(unittest.TestCase):
         self.assertEqual((raised.exception.status,raised.exception.code),(409,'CATALOG_CHANGED'))
         rollback(self.root,first)
         self.assertEqual(read(self.root,dict(q='beta'))['total'],1)
+
+    def test_repd_point_requires_verified_grid_and_raw_checksums_before_publication(self):
+        previous = activate(self.root, self.build('first'))
+        batch = self.folder / 'first'
+        target = self.folder / 'replacement.sqlite'
+        with sqlite3.connect(batch / 'catalog.sqlite') as db:
+            db.execute("update observation set coordinate_quality='source_site_point', country='England', "
+                       "geometry_json=? where source_id='uk'", (json.dumps({'type':'Point','coordinates':[0,52]}),))
+        with self.assertRaisesRegex(ValueError, 'no verified source grid'):
+            build(batch, target)
+        manifest_file = batch / 'manifest.json'
+        manifest = json.loads(manifest_file.read_text())
+        manifest['repd_grid'] = dict(verified=True, sourceCrs='EPSG:27700', targetCrs='OGC:CRS84',
+                                     definitionsSha256='0'*64, gridSha256='0'*64)
+        manifest_file.write_text(json.dumps(manifest))
+        (batch / 'raw').mkdir()
+        (batch / 'raw' / 'repd.xlsx').write_bytes(b'different source')
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            build(batch, target)
+        self.assertFalse(target.exists())
+        self.assertEqual(read(self.root, {})['catalogRevision'], previous)

@@ -1,0 +1,3 @@
+# Optional dependencies for wind_catalog.py --locate-repd.
+openpyxl==3.1.5
+pyproj==3.8.0

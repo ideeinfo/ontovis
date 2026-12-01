@@ -9,7 +9,7 @@ import sqlite3
 import tempfile
 
 from apps.api.regional_catalog import FIELDS, MAX_CATALOG_BYTES, catalogue_path, connect, metadata
-from tools.wind_catalog import SOURCES, geometry_bounds
+from tools.wind_catalog import OSTN15_FILE, OSTN15_SHA256, SOURCES, geometry_bounds
 
 
 def dump(value):
@@ -28,6 +28,12 @@ def build(batch: Path, artifact: Path):
     if (manifest.get('state') != 'complete' or manifest.get('schema_version') != 1
             or manifest.get('sources') != SOURCES):
         raise ValueError('Expected a complete admitted EMODnet/REPD staging batch')
+    grid = manifest.get('repd_grid') or {}
+    verified_grid = grid.get('verified') is True
+    if verified_grid and not (grid.get('sourceCrs') == 'EPSG:27700' and grid.get('targetCrs') == 'OGC:CRS84'
+            and revision(batch/'raw'/'repd.xlsx') == grid.get('definitionsSha256')
+            and revision(batch/'raw'/OSTN15_FILE) == grid.get('gridSha256') == OSTN15_SHA256):
+        raise ValueError('The REPD grid does not match its recorded sources')
     with closing(connect(batch/'catalog.sqlite')) as staging:
         if staging.execute('pragma integrity_check').fetchone() != ('ok',):
             raise ValueError('Staging database integrity check failed')
@@ -39,6 +45,8 @@ def build(batch: Path, artifact: Path):
         publication=dict(retrievedAt=manifest['retrieved_at'],repdRelease=manifest['repd_release'],
             sources={name:{'attribution':s['attribution'],'metadataUrl':s['metadata'],'licenseUrl':s['license']}
                      for name,s in SOURCES.items()}, sourceObservations=manifest['observations'])
+        if 'repd_grid' in manifest:
+            publication['repdGrid'] = manifest['repd_grid']
         rows=staging.execute('''select source,layer,source_id,trim(name),country,status,installation,capacity_mw,turbine_count,
            source_updated,coordinate_quality,geometry_json from observation where trim(name) != '' order by source,layer,source_id''')
         with artifact.open('xb'):
@@ -59,6 +67,10 @@ def build(batch: Path, artifact: Path):
                     if not 0 < len(name) <= 300 or not 0 < len(source_id) <= 220:
                         raise ValueError('Invalid public observation name or identity')
                     geometry=json.loads(raw) if raw else None
+                    if source == 'repd' and (geometry is not None or accuracy != 'unresolved_source_grid'):
+                        if not (verified_grid and geometry and accuracy == 'source_site_point'
+                                and country in ('England', 'Scotland', 'Wales')):
+                            raise ValueError('REPD point has no verified source grid')
                     expected={'source_site_point':('Point',),'source_site_boundary':('Polygon','MultiPolygon'),
                               'unresolved_source_grid':()}
                     if accuracy not in expected or geometry and geometry['type'] not in expected[accuracy]:
