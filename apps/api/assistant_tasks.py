@@ -137,6 +137,11 @@ def equipment_configuration_question(value):
     """Only route an explicit catalogue lookup, leaving conversational requests to the planner."""
     query = re.fullmatch(r'(?:请)?(?:查询|查看|显示|列出)\s*(?:设备配置\s*[：:]\s*([^，,。？?\n]+)|([^，,。？?\n]*?)的?设备配置)[。？?]?',value.strip())
     if not query:
+        facet = r'(?:设备型号|采用型号|固定三维模型|固定模型|使用位置|使用场景)'
+        lookup = re.fullmatch(r'(?:请)?(?:查询|查看|显示|列出)\s*([^，,。？?、\n]{1,200}?)(?:采用的|的)\s*'
+                              +facet+r'(?:\s*(?:、|，|,|以及|和|及)\s*'+facet+r')*[。？?]?',value.strip())
+        if lookup:
+            return lookup[1].strip()
         english=re.fullmatch(r'(?:show|find|view) device configurations?(?: for ([^,.?\n]+))?[.?]?',value.strip(),re.IGNORECASE)
         return (english[1] or '').strip() if english and len(english[1] or '')<=200 else None
     term = (query[1] or query[2] or '').strip()
@@ -431,6 +436,21 @@ class ProjectTools:
                 truncated=value['truncated'],snapshotRevision=value['snapshotRevision']))
             message=f'本轮查到 {count} 台设备，其中 {configured} 台有已保存的采用配置。' if count else '本项目未查到匹配的安装设备。'
             self.catalogue_source('model',message,message)
+            for row in value['items']:
+                if not row.get('specification') and 'fixedModelNames' not in row:
+                    continue
+                facts = [row['title']]
+                if row.get('specification'):
+                    facts.append('采用型号为'+row['specification'])
+                if 'fixedModelNames' in row:
+                    names = row['fixedModelNames']
+                    facts.append('固定模型为'+'、'.join(names) if names else '当前配置未固定模型')
+                    uses = '该设备有 '+str(row['instanceCount'])+' 个已保存场景实例'
+                    if row['sceneNames']:
+                        uses += '，可在'+'、'.join('“'+name+'”' for name in row['sceneNames'])+'查看'
+                    facts.append(uses)
+                observation='。'.join(facts)+'。'
+                self.catalogue_source('model',redact(observation,self.private)[:1000],observation)
 
 
 def related_object_answer(tools, fixed, draft, scope, plan):
@@ -540,6 +560,8 @@ def run(runtime,record,job,body,policy,service,prepare,authorize,source_call):
             context['equipmentMaterials']=True
         if processing_tasks:
             context['processingTasks']=True
+        if equipment_configurations:
+            context['equipmentConfigurations']=True
         equipment_query=equipment_configuration_question(body['question'])
         explicit_equipment=equipment_query is not None
         question=body['question']

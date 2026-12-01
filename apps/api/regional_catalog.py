@@ -12,6 +12,7 @@ REVISION = re.compile(r'[0-9a-f]{64}')
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
 FIELDS = ('id','source','layer','sourceId','name','country','status','installation',
           'capacityMw','turbineCount','sourceUpdated','locationAccuracy','longitude','latitude')
+PHASE_FIELDS = ('locationId','phaseName','localName','otherNames','coverageClass')
 LIST_FIELDS = ('q','source','country','status','bbox','offset','limit','catalogRevision')
 
 
@@ -41,11 +42,11 @@ def _text(value, maximum):
     return value.strip()
 
 
-def _list(db, body, expected):
+def _list(db, body, expected, has_gem):
     require(set(body) <= set(LIST_FIELDS))
     q = _text(body.get('q',''),120).casefold()
     source = body.get('source','')
-    require(source in ('','emodnet','repd'))
+    require(source in ('','emodnet','repd','gem'))
     country, status = (_text(body.get(key,''),100) for key in ('country','status'))
     offset, limit = body.get('offset',0), body.get('limit',50)
     require(type(offset) is int and 0 <= offset <= 100000 and type(limit) is int and 1 <= limit <= 100)
@@ -67,9 +68,14 @@ def _list(db, body, expected):
         values.extend(bbox)
     where = ' where '+' and '.join(clauses) if clauses else ''
     total, = db.execute('select count(*) from observation'+where, values).fetchone()
-    rows = db.execute('select '+','.join(FIELDS)+' from observation'+where+
+    fields = FIELDS
+    tables = 'observation'
+    if has_gem and source in ('','gem'):
+        tables += ' left join gem_phase on observation.id=gem_phase.observationId'
+        fields += ('phaseName','localName')
+    rows = db.execute('select '+','.join(fields)+' from '+tables+where+
                       ' order by searchName,source,layer,sourceId limit ? offset ?', (*values,limit,offset))
-    return {'total':total, 'items':[dict(zip(FIELDS,row)) for row in rows],
+    return {'total':total, 'items':[dict(zip(fields,row)) for row in rows],
             'nextOffset':offset+limit if total>offset+limit else None}
 
 
@@ -78,7 +84,12 @@ def _detail(db, body):
     row = db.execute('select '+','.join(FIELDS)+',geometry,west,south,east,north from observation where id=?',(body['id'],)).fetchone()
     require(row is not None, 'NOT_FOUND_OR_FORBIDDEN', 404)
     geometry,*bounds=row[len(FIELDS):]
-    return {'item':{**dict(zip(FIELDS,row)), 'geometry':json.loads(geometry) if geometry else None,
+    item = dict(zip(FIELDS,row))
+    if item['source'] == 'gem':
+        phase = db.execute('select '+','.join(PHASE_FIELDS)+' from gem_phase where observationId=?',(item['id'],)).fetchone()
+        require(phase is not None, 'REGIONAL_CATALOG_UNAVAILABLE', 503)
+        item.update(zip(PHASE_FIELDS, phase))
+    return {'item':{**item, 'geometry':json.loads(geometry) if geometry else None,
                     'bounds':bounds if bounds[0] is not None else None}}
 
 
@@ -93,7 +104,8 @@ def read(root: Path, body: dict):
         path = catalogue_path(root,revision)
         require(expected is None or expected == revision, 'CATALOG_CHANGED', 409)
         with closing(connect(path)) as db:
-            result = _detail(db,body) if 'id' in body else _list(db,body,expected)
-            return {**result,'catalogRevision':revision,'publication':metadata(db)}
+            publication = metadata(db)
+            result = _detail(db,body) if 'id' in body else _list(db,body,expected,'gem' in publication['sources'])
+            return {**result,'catalogRevision':revision,'publication':publication}
     except (OSError, UnicodeError, sqlite3.Error, ValueError) as error:
         raise PreviewError(503,'REGIONAL_CATALOG_UNAVAILABLE') from error

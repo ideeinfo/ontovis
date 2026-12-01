@@ -79,7 +79,7 @@ def browser_site(public, *, with_equipment=False):
 
             regional=RegionalCatalogTests()
             regional.folder=Path(tmp)
-            publication=activate(fixture.sessions.regional_catalog_root,regional.build('browser'))
+            publication=activate(fixture.sessions.regional_catalog_root,regional.build('browser',with_gem=True))
 
             grant=source.permissions['writer'][PROJECT]
 

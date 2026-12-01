@@ -12,6 +12,46 @@ c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
 
 class CatalogTests(unittest.TestCase):
+    def gem_book(self, *, second_id='G11', longitude=103, accuracy='approximate', title=None):
+        try:
+            from openpyxl import Workbook
+        except ImportError:
+            self.skipTest('Install tools/requirements-catalog.txt for the workbook parser tests')
+        book = Workbook()
+        book.active.title = 'About'
+        book.active.append([title or c.GEM_RELEASE])
+        book.active.append(['Distributed under a Creative Commons Attribution 4.0 International License.'])
+        book.active.append(['Source citation'])
+        columns = ['GEM location ID','GEM phase ID','Project Name','Phase Name','Country/Area',
+                   'Project Name in Local Language / Script','Other Name(s)','Longitude','Latitude',
+                   'Location accuracy','Status','Installation Type','Capacity (MW)','Date Last Researched']
+        for sheet, ident in (('Data','G10'), ('Below Threshold',second_id)):
+            ws=book.create_sheet(sheet)
+            ws.append(columns)
+            ws.append(['L7',ident,'Harbour Wind',2,'Example','示例海湾风场','Harbor Wind',longitude,32,
+                       accuracy,'operating','Onshore',8,'2025/06/10'])
+        out=io.BytesIO()
+        book.save(out)
+        book.close()
+        return out.getvalue()
+
+    def test_gem_workbook_preserves_both_sheets_and_individual_phases(self):
+        a,b=c.gem_records(self.gem_book())
+        self.assertEqual((a['source_id'],b['source_id'],a['raw']['locationId'],b['raw']['locationId']),('G10','G11','L7','L7'))
+        self.assertEqual((a['raw']['coverageClass'],b['raw']['coverageClass']),('Data','Below Threshold'))
+        self.assertEqual((b['raw']['phaseName'],b['raw']['localName'],b['coordinate_quality']),('2','示例海湾风场','source_approximate_point'))
+        self.assertEqual(a['geometry'],{'type':'Point','coordinates':[103,32]})
+        for kwargs in ({'longitude':None},{'longitude':200},{'accuracy':''}):
+            with self.subTest(kwargs=kwargs):
+                item=next(c.gem_records(self.gem_book(**kwargs)))
+                self.assertIsNone(item['geometry'])
+                self.assertEqual(item['coordinate_quality'],'unlocated_source')
+
+    def test_gem_wrong_release_unknown_accuracy_and_duplicate_identity_are_rejected(self):
+        for kwargs in ({'second_id':'G10'},{'title':'Different edition'},{'accuracy':'unverified exact'}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                list(c.gem_records(self.gem_book(**kwargs)))
+
     def page(self, ids, matched=3):
         return json.dumps(dict(type='FeatureCollection', numberMatched=matched, numberReturned=len(ids), features=[dict(id=x) for x in ids])).encode()
     def test_pagination(self):

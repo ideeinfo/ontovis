@@ -542,6 +542,34 @@ class TaskHttpTests(unittest.TestCase):
         self.assertEqual(hit['configurationRevision'],run['result']['task']['results'][0]['configurationRevision'])
         self.assertFalse(run['result']['task']['plan']['actions'])
 
+    def test_conversational_device_model_and_usage_question_reads_the_installed_device(self):
+        reply=dict(plan=dict(intent='query',queries=[dict(tool='equipment_configurations',query='循环泵',faultCode='')],actions=[]),
+                   usage={},modelCalls=1,engineeringConfirmation=False,purpose='ontovis_analysis',serviceRevision='a'*64)
+        hit=dict(title='循环泵',identifier='device-a',version='device-a:1',configurationId=str(uuid4()),
+                 configurationRevision='cfg:1',specification='P-100',fixedModelNames=['泵体外观','泵体总成'],
+                 instanceCount=1,sceneNames=['冷却站'],modelCount=2)
+        with (patch('apps.api.assistant_project_models.device_catalogue',return_value=dict(items=[hit],
+                    snapshotRevision='current',truncated=False)) as directory,
+              patch('apps.api.assistant_task_api.call_source',return_value=reply) as planner):
+            status,started=self.request('task-start',{**self.body,'question':'循环泵配了什么型号？三维模型用在哪个场景？'})
+            self.assertEqual(200,status,started)
+            for _ in range(100):
+                _,run=self.request('status',dict(runId=started['runId']))
+                if run['state'] not in ('reading','model','validating'):
+                    break
+                time.sleep(.01)
+            self.assertEqual('complete',run['state'],run)
+            self.assertEqual(1,planner.call_count)
+            self.assertTrue(json.loads(planner.call_args.args[2]['workflow']['context'])['equipmentConfigurations'])
+            self.assertEqual('循环泵',directory.call_args.args[3])
+            self.assertIsNotNone(directory.call_args.kwargs['models'])
+        result=run['result']
+        self.assertEqual('query_only',result['task']['execution'])
+        facts=result['answer']['observations'][-1]
+        self.assertTrue(facts['refs'])
+        for name in [hit['specification'],*hit['fixedModelNames'],*hit['sceneNames']]:
+            self.assertIn(name,facts['text'])
+
     def test_history_scope_and_readonly_source_view_without_registration(self):
         wrong=json.loads(self.body['snapshotJson']);wrong['projectCode']='B'
         self.assertEqual(404,self.request('task-start',{**self.body,'historyJson':json.dumps(dict(undo=wrong))})[0])

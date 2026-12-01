@@ -1,6 +1,8 @@
 """Regional publication, read filtering and fixed revision boundaries."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import hashlib
 import json
 import sqlite3
 import unittest
@@ -8,7 +10,7 @@ import unittest
 from apps.api.authority import PreviewError
 from apps.api.regional_catalog import read
 from tools.publish_regional_catalog import activate, build, rollback
-from tools.wind_catalog import SOURCES, write_database
+from tools.wind_catalog import GEM_RELEASE, GEM_SOURCE, GEM_WORKBOOK, SOURCES, write_database
 
 
 def observation(source, layer, source_id, name, geometry=None, bounds=None):
@@ -25,7 +27,7 @@ class RegionalCatalogTests(unittest.TestCase):
         self.root=Path(folder.name)/'active'
         self.folder=Path(folder.name)
 
-    def build(self, label, *, state='complete', rename='Beta offshore'):
+    def build(self, label, *, state='complete', rename='Beta offshore', with_gem=False):
         batch=self.folder/label
         batch.mkdir()
         records=[
@@ -34,12 +36,52 @@ class RegionalCatalogTests(unittest.TestCase):
             observation('repd','wind','uk','Gamma onshore'),
             observation('repd','wind','nameless','')]
         manifest=dict(schema_version=1,state=state,sources=SOURCES,retrieved_at='2026-10-20',observations=len(records),repd_release='fixture')
+        if with_gem:
+            raw = b'synthetic wind directory source'
+            (batch/'raw').mkdir()
+            (batch/'raw'/'gwpt.xlsx').write_bytes(raw)
+            fixture_hash = hashlib.sha256(raw).hexdigest()
+            manifest.update(sources={**SOURCES,'gem':GEM_SOURCE},
+                            gem_workbook=dict(release=GEM_RELEASE,url=GEM_WORKBOOK,sha256=fixture_hash))
+            for num, accuracy, location in ((1,'source_approximate_point',[118,32]),(2,'source_exact_point',[118.1,32.1])):
+                row = observation('gem','windfarms',f'G{num}', 'Harbour Wind',{'type':'Point','coordinates':location})
+                row.update(layer='phase',coordinate_quality=accuracy,raw=dict(locationId='L7',phaseName=str(num),
+                           localName='示例海湾风场',otherNames='Harbor Wind',coverageClass='Below Threshold' if num==2 else 'Data'))
+                records.append(row)
+            manifest['observations']=len(records)
         counts=write_database(batch/'catalog.sqlite',records,manifest)
         manifest['counts']=[dict(source=s,layer=l,count=n) for s,l,n in counts]
         (batch/'manifest.json').write_text(json.dumps(manifest))
         target=self.folder/(label+'.sqlite')
-        build(batch,target)
+        if with_gem:
+            with patch('tools.publish_regional_catalog.GEM_SHA256',fixture_hash):
+                build(batch,target)
+        else:
+            build(batch,target)
         return target
+
+    def test_global_phases_aliases_accuracy_and_rollback(self):
+        legacy = activate(self.root,self.build('legacy'))
+        identity = activate(self.root,self.build('world',with_gem=True))
+        first = read(self.root,dict(q='海湾',source='gem',limit=1))
+        self.assertEqual((first['total'], first['nextOffset'], first['items'][0]['phaseName']), (2,1,'1'))
+        self.assertEqual(first['publication']['sources']['gem'], {
+            'metadataUrl':GEM_SOURCE['metadata'], 'licenseUrl':GEM_SOURCE['license'], 'attribution':GEM_SOURCE['attribution']})
+        page = read(self.root,dict(q='HARBOR',source='gem',offset=1,limit=1,catalogRevision=identity))
+        detail = read(self.root,dict(id=page['items'][0]['id'],catalogRevision=identity))['item']
+        self.assertEqual((detail['locationId'],detail['phaseName'],detail['coverageClass']),('L7','2','Below Threshold'))
+        self.assertEqual(first['items'][0]['locationAccuracy'],'source_approximate_point')
+        self.assertEqual(detail['locationAccuracy'],'source_exact_point')
+        self.assertEqual(read(self.root,dict(source='gem',bbox=[117.9,31.9,118.05,32.05]))['total'],1)
+        self.assertEqual(detail['geometry'],{'type':'Point','coordinates':[118.1,32.1]})
+        batch = self.folder/'world'
+        (batch/'raw'/'gwpt.xlsx').write_bytes(b'changed file')
+        with self.assertRaisesRegex(ValueError,'GEM workbook'):
+            build(batch,self.folder/'bad.sqlite')
+        self.assertEqual(read(self.root,{})['catalogRevision'],identity)
+        rollback(self.root,legacy)
+        self.assertNotIn('gem',read(self.root,{})['publication']['sources'])
+        self.assertEqual(read(self.root,dict(source='gem'))['total'],0)
 
     def test_query_projects_only_public_fields_and_checks_revision(self):
         identity=activate(self.root,self.build('first'))

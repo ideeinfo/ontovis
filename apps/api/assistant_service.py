@@ -312,7 +312,7 @@ def request(sessions,sid,path,payload):
                                  actor,guard,access['accessRevision'],query,**options)
             def equipment_configurations(query):
                 from .assistant_project_models import device_catalogue
-                return device_catalogue(engineering,local.equipment_store(),guard,query)
+                return device_catalogue(engineering,local.equipment_store(),guard,query,models=sessions.shared.project_models)
         def simulation_target(dataset):
             from .simulation_targets import resolve_targets
             return resolve_targets(sessions.simulation_targets_path,engineering,[dataset]).get(dataset['datasetId'])

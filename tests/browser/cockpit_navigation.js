@@ -198,8 +198,8 @@ async (page, facts, mode) => {
   await page.goto(assets);
   if(mode==='directory')await signIn();
   await stage('项目资产').waitFor({timeout:30000});
-  await label('区域目录',root).click();
-  const modal=page.getByRole('dialog',{name:'区域风电目录'});
+  await label('风场目录',root).click();
+  const modal=page.getByRole('dialog',{name:'风场目录'});
   const result=modal.locator('.pc-regional-list li');
   await result.first().waitFor({timeout:20000});
   if(mode==='public'){
@@ -212,18 +212,34 @@ async (page, facts, mode) => {
       ]);
       verify(response.ok(),'The protected directory page could not be read');
       const {items}=await response.json();
-      await result.first().getByText(items[0].name,{exact:true}).waitFor();
-      return items[0].name;
+      const firstName=items[0].localName||items[0].name;
+      await result.first().getByText(firstName,{exact:true}).waitFor();
+      return firstName;
     }
     verify(await turn('下一页',20)!==first,'Next page did not move the directory listing');
     verify(await turn('上一页',0)===first,'Previous page did not restore the original listing');
   }
   const input=modal.getByRole('textbox',{name:'风场名称'});
-  const source=modal.getByRole('combobox',{name:'区域目录来源'});
+  const source=modal.getByRole('combobox',{name:'目录来源'});
+  if(mode==='directory'){
+    await source.selectOption('gem');
+    await input.fill('海湾');
+    await label('搜索',modal).click();
+    const approximate=result.filter({hasText:'来源近似位置'});
+    await approximate.getByRole('button',{name:/分期 1/}).click();
+    await approximate.getByText('L7',{exact:true}).waitFor();
+    await label('在地球上定位',approximate).waitFor();
+    const exact=result.filter({hasText:'来源标记为准确的场址'});
+    await exact.getByRole('button',{name:/分期 2/}).click();
+    await exact.getByText('低于常规规模门槛').waitFor();
+    verify((await exact.getByRole('link',{name:'许可'}).getAttribute('href')).includes('creativecommons.org'),
+      'GEM phase licence is missing');
+    await source.selectOption('');
+  }
   await input.fill('No official wind directory entry matches this');
   await label('搜索',modal).click();
   await modal.getByRole('status').getByText('没有符合条件的观测。').waitFor();
-  await input.fill(mode==='public'?'':'Gamma');
+  await input.fill(mode==='public'?'Wind Turbine Development in Stewartstown':'Gamma');
   await source.selectOption('repd');
   await label('搜索',modal).click();
   await result.first().getByRole('button').click();

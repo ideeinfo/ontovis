@@ -123,14 +123,23 @@ class AssistantProjectModelsTests(unittest.TestCase):
         rows={item['entityUid']:dict(item=item,context=dict(displayName='Site '+item['entityUid']),adoption=dict(
             applicationId='a',applicationRevisionId=revision,specificationRevisionId='spec'))
             for item,revision in zip(items,('latest','former'))}
+        self.configurations.preview = Mock(return_value=dict(current=True, models=[dict(displayName='Fixed gearbox')],
+            instancePages=dict(device=dict(total=2,items=[dict(sceneName='North site')]*2),
+                               others=dict(total=1,items=[dict(sceneName='Different installation')]))))
         with (
             patch('apps.api.assistant_project_models.current_applications',return_value=[self.application]),
             patch('apps.api.assistant_project_models.EquipmentReader.catalogue',
                   return_value=dict(items=items,nextCursor='opaque',snapshotRevision='stable')) as listing,
             patch('apps.api.assistant_project_models.EquipmentReader.resolve',return_value=rows),
         ):
-            value=device_catalogue(self.reader,self.configurations,self.guard,'Same machine')
-            self.assertEqual(dict(q='Same machine',limit=4,rootsOnly=True),listing.call_args.args[0])
+            value=device_catalogue(self.reader,self.configurations,self.guard,'Same machine',models=self.models)
+            self.assertEqual(dict(q='Same machine',limit=4,rootsOnly=False),listing.call_args.args[0])
+        current, former = value['items']
+        self.assertEqual(('Model 3000',['Fixed gearbox'],2,['North site']),
+                         (current['specification'],current['fixedModelNames'],current['instanceCount'],current['sceneNames']))
+        self.assertIsNone(former['specification'])
+        self.assertNotIn('fixedModelNames',former)
+        self.assertEqual(dict(entityUid='A',entityRevision='A:1'),self.configurations.preview.call_args.kwargs['device'])
         self.assertTrue(value['truncated'])
         self.assertEqual([('A','Site A','id-latest','cfg-latest'),('B','Site B',None,None)],
                          [(row['identifier'],row['installation'],row['configurationId'],row['configurationRevision']) for row in value['items']])
@@ -138,6 +147,9 @@ class AssistantProjectModelsTests(unittest.TestCase):
     def test_explicit_equipment_route_does_not_capture_compound_question(self):
         for question, expected in [('查看设备配置',''),('查询示例风机的设备配置？','示例风机'),
                                    ('显示设备配置：示例风机','示例风机'),
+                                   ('查询示例水泵采用的设备型号、固定三维模型和使用位置。','示例水泵'),
+                                   ('查看循环泵的固定模型及使用场景','循环泵'),
+                                   ('查询循环泵的固定模型，并修改使用位置',None),
                                    ('View device configurations for Example','Example'),
                                    ('查看设备配置，并更新构件绑定',None)]:
             self.assertEqual(expected,equipment_configuration_question(question))

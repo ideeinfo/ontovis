@@ -12,16 +12,16 @@ SCOPE = '当前项目采用配置及已保存活动场景对固定模型的引�
 DEVICE_SCOPE = '当前项目安装设备及其当前采用的固定配置'
 
 
-def device_catalogue(reader, configurations, guard, query):
+def device_catalogue(reader, configurations, guard, query, *, models=None):
     """Use source equipment identities, including separate results for same-name devices."""
     guard()
     equipment = EquipmentReader(reader)
-    request = dict(q=query, limit=LIMIT, rootsOnly=True)
+    request = dict(q=query, limit=LIMIT, rootsOnly=not bool(query))
     page = equipment.catalogue(request)
     devices = equipment.resolve([item['entityUid'] for item in page['items']]) if page['items'] else {}
     applications = current_applications(equipment)
     configured = configurations.catalogue(guard)['items']
-    current = {(item['applicationId'], item['revisionId'], item['specificationRevisionId']) for item in applications}
+    current = {(item['applicationId'], item['revisionId'], item['specificationRevisionId']):item for item in applications}
     by_application = {}
     for config in configured:
         ref = config['snapshot'].get('projectApplicationRef')
@@ -38,12 +38,23 @@ def device_catalogue(reader, configurations, guard, query):
         code = next((entry['value'] for entry in item['identifiers']
                      if entry['role']=='primary' and entry['status']=='accepted' and entry['scheme']=='RDS'
                      and entry['scopeType']=='project' and entry['scopeKey']==reader.project_code), None)
-        items.append(dict(title=item['displayName'], identifier=item['entityUid'], version=item['entityRevision'],
+        row = dict(title=item['displayName'], identifier=item['entityUid'], version=item['entityRevision'],
             deviceCode=code, installation=device['context']['displayName'],
+            specification=current[key]['specificationName'] if key in current else None,
             configuration=config['snapshot']['displayName'] if config else None,
             configurationId=config['configurationId'] if config else None,
             configurationRevision=config['configurationRevision'] if config else None,
-            modelCount=len(config['snapshot']['models']) if config else 0))
+            modelCount=len(config['snapshot']['models']) if config else 0)
+        if config and query and models is not None:
+            fixed = configurations.preview(config['configurationId'], config['configurationRevision'], guard,
+                equipment, models, device=dict(entityUid=item['entityUid'], entityRevision=item['entityRevision']),
+                instance_query=dict(devicePage=1))
+            require(fixed['current'], 'ENGINEERING_CHANGED', 409)
+            page_for_device = fixed['instancePages']['device']
+            row.update(fixedModelNames=[model['displayName'] for model in fixed['models']],
+                       instanceCount=page_for_device['total'],
+                       sceneNames=list(dict.fromkeys(instance['sceneName'] for instance in page_for_device['items'])))
+        items.append(row)
     require(equipment.catalogue(request)==page,'ENGINEERING_CHANGED',409)
     if devices:
         latest = equipment.resolve(list(devices))

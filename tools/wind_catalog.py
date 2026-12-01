@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect official EMODnet/REPD observations into a versioned local staging database."""
+"""Collect versioned wind directory observations from their published sources."""
 from __future__ import annotations
 import argparse
 import csv
@@ -21,6 +21,12 @@ REPD = 'https://www.gov.uk/government/publications/renewable-energy-planning-dat
 OSTN15_FILE = 'uk_os_OSTN15_NTv2_OSGBtoETRS.tif'
 OSTN15_URL = 'https://cdn.proj.org/' + OSTN15_FILE
 OSTN15_SHA256 = '5d6ed64d2119952c4c559fa1fccbc594b6520fc3ec3ef2fc10be13202c4384fa'
+GEM_WORKBOOK = 'https://tubcloud.tu-berlin.de/s/mN7sbGDAQqd8yLD/download/Global-Wind-Power-Tracker-February-2026.xlsx'
+GEM_SHA256 = '5d828a1b5d9a2b862aa009c23639e05fb2b3e0ad14baf0c8c9b83cc115a43210'
+GEM_RELEASE = 'Global Wind Power Tracker - February 2026'
+GEM_SOURCE = dict(metadata='https://globalenergymonitor.org/projects/global-wind-power-tracker',
+                  license='https://creativecommons.org/licenses/by/4.0/',
+                  attribution='Global Energy Monitor, Global Wind Power Tracker, February 2026 release. CC BY 4.0. Adapted for search and mapping by ONTOVis.')
 SOURCES = {
     'emodnet': dict(metadata='https://emodnet.ec.europa.eu/geonetwork/srv/api/records/8201070b-4b0b-4d54-8910-abcea5dce57f', license='https://creativecommons.org/licenses/by/4.0/', attribution='EMODnet Human Activities / CETMAR, Energy, Wind Farms. CC BY 4.0.'),
     'repd': dict(metadata=REPD, license='https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/', attribution='Contains public sector information licensed under the Open Government Licence v3.0. Department for Energy Security and Net Zero / REPD.'),
@@ -239,6 +245,72 @@ def repd_records(raw, *, identical_duplicates=None, transformer=None):
         raise ValueError('No wind records found; possible REPD domain/schema change')
 
 
+def gem_text(value):
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    text = '' if value is None else str(value).strip()
+    return '' if text in ('-', '--') else text
+
+
+def gem_records(workbook):
+    from openpyxl import load_workbook
+    book = load_workbook(io.BytesIO(workbook), read_only=True, data_only=True)
+    required = {'GEM location ID', 'GEM phase ID', 'Project Name', 'Phase Name', 'Country/Area',
+                'Project Name in Local Language / Script', 'Other Name(s)', 'Longitude', 'Latitude',
+                'Location accuracy', 'Status', 'Installation Type', 'Capacity (MW)', 'Date Last Researched'}
+    seen = set()
+    try:
+        about = [row[0] for row in book['About'].iter_rows(max_row=3, values_only=True)]
+        if about[0] != GEM_RELEASE or 'Creative Commons Attribution 4.0 International License' not in str(about[1]):
+            raise ValueError('Unrecognized GEM release or license')
+        for sheet in ('Data', 'Below Threshold'):
+            rows = iter(book[sheet].values)
+            header = next(rows, ())
+            if not required.issubset(header):
+                raise ValueError('GEM wind workbook is missing required columns')
+            before = len(seen)
+            for values in rows:
+                if not any(v is not None for v in values):
+                    continue
+                row = dict(zip(header, values))
+                phase_id, location_id = (gem_text(row.get(key)) for key in ('GEM phase ID', 'GEM location ID'))
+                if not (re.fullmatch(r'G\d+', phase_id) and re.fullmatch(r'L\d+', location_id)) or phase_id in seen:
+                    raise ValueError('Missing or repeated GEM phase identity or missing location identity')
+                seen.add(phase_id)
+                issues = []
+                accuracy = gem_text(row.get('Location accuracy')).lower()
+                if accuracy not in ('exact', 'approximate', ''):
+                    raise ValueError('Unexpected GEM location accuracy')
+                geometry = None
+                if accuracy:
+                    try:
+                        coords = [float(row[key]) for key in ('Longitude', 'Latitude')]
+                        point = dict(type='Point', coordinates=coords)
+                        geometry_bounds(point)
+                        geometry = point
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                if geometry is None:
+                    issues.append('unlocated_source')
+                name = gem_text(row.get('Project Name'))
+                if not name:
+                    issues.append('missing_name')
+                details = dict(locationId=location_id, phaseName=gem_text(row.get('Phase Name')),
+                               localName=gem_text(row.get('Project Name in Local Language / Script')),
+                               otherNames=gem_text(row.get('Other Name(s)')), coverageClass=sheet)
+                yield dict(source='gem', layer='phase', source_id=phase_id, name=name,
+                           country=gem_text(row.get('Country/Area')), status=gem_text(row.get('Status')),
+                           installation=gem_text(row.get('Installation Type')),
+                           capacity_mw=numeric(row.get('Capacity (MW)'), issues, 'capacity'), turbine_count=None,
+                           source_updated=gem_text(row.get('Date Last Researched')),
+                           coordinate_quality='source_'+accuracy+'_point' if geometry else 'unlocated_source',
+                           geometry=geometry, bounds=geometry_bounds(geometry), raw=details, issues=issues)
+            if before == len(seen):
+                raise ValueError('Empty GEM sheet: '+sheet)
+    finally:
+        book.close()
+
+
 def write_database(path: Path, records, manifest):
     db = sqlite3.connect(path)
     try:
@@ -250,7 +322,7 @@ def write_database(path: Path, records, manifest):
         CREATE VIEW catalog_points AS SELECT * FROM observation WHERE layer != 'windfarmspoly' AND trim(name) != '';
         ''')
         with db:
-            for source, meta in SOURCES.items():
+            for source, meta in manifest.get('sources', SOURCES).items():
                 db.execute('INSERT INTO dataset VALUES (?,?,?,?,?)', (source, meta['metadata'], meta['license'], meta['attribution'], manifest['retrieved_at']))
             for r in records:
                 db.execute('INSERT INTO observation VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (r['source'],r['layer'],r['source_id'],r['name'],r['country'],r['status'],r['installation'],r['capacity_mw'],r['turbine_count'],r['source_updated'],r['coordinate_quality'],json.dumps(r['geometry']) if r['geometry'] else None,json.dumps(r['bounds']) if r['bounds'] else None,json.dumps(r['raw'], ensure_ascii=False),json.dumps(r['issues'])))
@@ -261,7 +333,7 @@ def write_database(path: Path, records, manifest):
         db.close()
 
 
-def collect(destination: Path, getter=fetch, *, locate_repd=False):
+def collect(destination: Path, getter=fetch, *, locate_repd=False, include_gem=False):
     # Refuse overwrite: failure never replaces an earlier usable batch.
     destination.mkdir(parents=True, exist_ok=False)
     raw_dir = destination / 'raw'
@@ -303,6 +375,15 @@ def collect(destination: Path, getter=fetch, *, locate_repd=False):
                                              definitionsSha256=hashlib.sha256(workbook).hexdigest())
         records.extend(repd_records(raw, identical_duplicates=identical_duplicates, transformer=transformer))
         manifest['repd_identical_duplicates'] = identical_duplicates
+        if include_gem:
+            workbook = getter(GEM_WORKBOOK)
+            if hashlib.sha256(workbook).hexdigest() != GEM_SHA256:
+                raise ValueError('GEM workbook differs from the verified February 2026 release')
+            save('gwpt.xlsx', GEM_WORKBOOK, workbook)
+            records.extend(gem_records(workbook))
+            manifest.update(sources={**SOURCES, 'gem': GEM_SOURCE}, gem_status='verified_workbook',
+                            gem_workbook=dict(release=GEM_RELEASE, url=GEM_WORKBOOK, sha256=GEM_SHA256),
+                            coverage='GEM worldwide wind phases including reported below-threshold records; European offshore and UK planning observations')
         counts = write_database(destination / 'catalog.sqlite', records, manifest)
         manifest.update(state='complete', observations=len(records), counts=[dict(source=s,layer=l,count=n) for s,l,n in counts], issue_records=sum(bool(r['issues']) for r in records), mapped_geometries=sum(bool(r['geometry']) for r in records), repd_release=csv_url.rsplit('/',1)[-1])
         # Public normalized export retains provenance and quality. No inferred turbine positions.
@@ -322,9 +403,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True, help='New batch directory (must not exist)')
     parser.add_argument('--locate-repd', action='store_true', help='Verify the matching REPD workbook and convert supported site coordinates')
+    parser.add_argument('--include-gem', action='store_true', help='Include the verified worldwide Global Wind Power Tracker release')
     args = parser.parse_args()
     try:
-        result = collect(args.output, locate_repd=args.locate_repd)
+        result = collect(args.output, locate_repd=args.locate_repd, include_gem=args.include_gem)
     except Exception as exc:
         print('Collection failed: ' + str(exc), file=sys.stderr)
         return 1
