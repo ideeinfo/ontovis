@@ -258,7 +258,7 @@ def handler_type(sessions: UserSessions, origin: str, *, development=False, phot
                                '/api/workbench/evidence/resolve','/api/workbench/evidence/content')
             scene_paths = ('/api/workbench/scenes','/api/workbench/scenes/create','/api/workbench/scenes/open',
                            '/api/workbench/scenes/head','/api/workbench/scenes/save','/api/workbench/scenes/check',
-                           '/api/workbench/scenes/replacement-check','/api/workbench/scenes/locate',
+                           '/api/workbench/scenes/replacement-check','/api/workbench/scenes/locate','/api/workbench/scenes/merged-bindings',
                            '/api/workbench/scenes/delete','/api/workbench/scenes/restore',
                            '/api/workbench/scenes/thumbnail/content')
             project_paths = ('/api/workbench/projects', '/api/workbench/projects/access', '/api/workbench/regional-catalog')

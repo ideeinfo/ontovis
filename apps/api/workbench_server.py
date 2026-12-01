@@ -792,6 +792,11 @@ class WorkbenchSessions(UserSessions):
                 fixed_terrains.update({item['terrainVersionId']: item for item in value.get('terrainRefs', [])})
                 validate_resources(value['snapshot'])
                 authorize()
+            elif path == '/api/workbench/scenes/merged-bindings' and set(body) in ({'sceneId'}, {'sceneId', 'sceneRevision'}):
+                if 'sceneRevision' in body and (not isinstance(body['sceneRevision'], str) or not body['sceneRevision'].strip()):
+                    raise PreviewError(422, 'INVALID_REQUEST')
+                value = self.scenes.merged_bindings(body['sceneId'], body.get('sceneRevision'),
+                    self.ontobase_connection_id, authorize, reader.merged_bindings)
             elif path == '/api/workbench/scenes/locate' and {'sceneId', 'sceneRevision', 'selectedObjectRef', 'contextEpoch'} <= set(body) <= {
                     'sceneId', 'sceneRevision', 'selectedObjectRef', 'contextEpoch', 'representationChoice', 'preferDetailed'}:
                 if (not isinstance(body['sceneRevision'], str) or not body['sceneRevision']

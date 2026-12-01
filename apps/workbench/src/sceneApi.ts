@@ -9,7 +9,7 @@ import type {CalibrateModelRequest, CancelTerrainRequest, ImportExistingModelReq
   ProjectModel, ProjectModelCatalog, ProjectModelsRequest, ProjectModelVersion, ProjectModelWrite,
   TerrainArtifact, TerrainCatalog, TerrainJob, TerrainsRequest, TerrainVersion, UploadModelMetadata, UploadTerrainMetadata, ProjectTurbineCatalog} from './resourceTypes';
 
-import type {SceneObjectChildren, SceneObjectContext, SceneObjectDetailRequest, SceneLocation, SceneLocationRequest} from './sceneEngineeringTypes';
+import type {MergedSceneBinding, SceneMergedBindings, SceneObjectChildren, SceneObjectContext, SceneObjectDetailRequest, SceneLocation, SceneLocationRequest} from './sceneEngineeringTypes';
 import type {ImageryCatalog, ImageryRecord, ImageryUploadResult, ImageryVersion, UploadImageryMetadata, ImageryTransferResult} from './resourceTypes';
 
 const ROOT = '/api/workbench/';
@@ -87,6 +87,27 @@ export class SceneApi {
   }
   locate(body:SceneLocationRequest, signal?:AbortSignal) {
     return this.api.request<SceneLocation&{sessionRevision:string}>(ROOT+'scenes/locate',body,signal);
+  }
+  async mergedBindings(sceneId:string, sceneRevision?:string, signal?:AbortSignal) {
+    const result = await this.api.request<SceneMergedBindings>(ROOT+'scenes/merged-bindings',
+      {sceneId,...(sceneRevision===undefined?{}:{sceneRevision})},signal);
+    if (result.sceneId!==sceneId || !result.sceneRevision || (sceneRevision!==undefined && result.sceneRevision!==sceneRevision)
+        || !Array.isArray(result.items)) throw new ApiError(409,'SCENE_CHANGED');
+    return result;
+  }
+  async mergedBindingDetail(sceneId:string, revision:string, pair:MergedSceneBinding, signal?:AbortSignal) {
+    const confirmPair = async () => {
+      const current = await this.mergedBindings(sceneId,revision,signal);
+      const match = current.items.find(item=>item.originalUid===pair.originalUid);
+      if (!match || match.currentUid!==pair.currentUid || match.currentRevision!==pair.currentRevision
+          || match.installationContextId!==pair.installationContextId) throw new ApiError(409,'IDENTITY_CHANGED');
+    };
+    await confirmPair();
+    const detail = await this.objectContext(pair.currentUid,pair.currentRevision,signal);
+    if (detail.item.entityUid!==pair.currentUid || detail.item.entityRevision!==pair.currentRevision
+        || detail.context?.installationContextId!==pair.installationContextId) throw new ApiError(409,'IDENTITY_CHANGED');
+    await confirmPair();
+    return detail;
   }
   objectContext(entityUid:string, expectedEntityRevision?:string, signal?:AbortSignal) {
     return this.api.request<SceneObjectContext>(ROOT+'objects/context',

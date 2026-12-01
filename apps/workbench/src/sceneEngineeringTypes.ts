@@ -19,6 +19,10 @@ export interface SceneObjectSelection {
   bindingEligible:boolean;bindingReason:string|null;
 }
 export interface SceneObjectContext extends SceneObjectSelection {sessionRevision:string;projectName?:string}
+export interface MergedSceneBinding {
+  originalUid:string;originalName:string;currentUid:string;currentName:string;currentRevision:string;installationContextId:string;
+}
+export interface SceneMergedBindings {sceneId:string;sceneRevision:string;items:MergedSceneBinding[]}
 export interface SceneObjectDetailRequest {
   installationContextId:string|null;entityUid:string;expectedHierarchyRevision:string|null;expectedEntityRevision?:string;
 }

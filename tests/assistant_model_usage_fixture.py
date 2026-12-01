@@ -34,6 +34,7 @@ class ModelUsageFixture(WorkOrderWorkflowIntegrationTests):
     calibration = ProjectModelHttpTests.calibration
     calibrate = ProjectModelHttpTests.calibrate
     item = SceneBindingsHttpTests.item
+    ref = staticmethod(SceneBindingsHttpTests.ref)
     check = SceneBindingsHttpTests.check
     checked_body = SceneBindingsHttpTests.checked_body
     saved = SceneBindingsHttpTests.saved
@@ -162,6 +163,22 @@ def configured_site(public, fixture):
         value['description'] = '清单验收期间保存的新修订'
         return fixture.saved(target,value)['sceneRevision']
 
+    def merged_scene():
+        original, current = 'fixture-former-cabinet', 'fixture-current-unit'
+        directory = equipment.engineering
+        for uid, name in ((original, '原辅助控制柜'), (current, '辅助控制单元')):
+            directory.objects[uid] = {**directory.object(uid, engineering.CTX), 'displayName':name}
+            directory.parents[uid] = engineering.ROOT
+            directory.relations[uid, engineering.ROOT] = directory.relation(uid, engineering.ROOT)
+        directory.objects[current]['identifiers'] = [{'value':'+AC1', 'scheme':'RDS', 'role':'primary',
+            'scopeType':'installation', 'scopeKey':engineering.CTX, 'status':'active'}]
+        scene = fixture.ok(SCENES+'/create', dict(displayName='已合并设备的场景',clientRequestId=str(uuid4())))
+        initial = deepcopy(scene['snapshot'])
+        initial['instances'] = [fixture.item('辅助机柜',original)]
+        saved_scene = fixture.saved(scene,initial)
+        directory.merges[original] = current
+        return {key:saved_scene[key] for key in ('sceneId','sceneRevision')}
+
     def verify_saved(revision):
         latest = fixture.open_ok(target)
         assert latest['sceneRevision']==revision
@@ -211,6 +228,8 @@ def configured_site(public, fixture):
                 path = urlsplit(self.path).path
                 if path=='/test-model-info/revise':
                     return self.reply(200,revise_info())
+                elif path=='/test-scene-merged-bindings/prepare':
+                    return self.reply(200,merged_scene())
                 elif path=='/test-model-info/viewer':
                     source.permissions['writer'] = {key:'viewer' for key in writer_grants}
                 elif path=='/test-model-info/project-denied':

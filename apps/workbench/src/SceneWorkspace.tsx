@@ -21,6 +21,7 @@ import {canEditAssistantScene,verifyAssistantSceneEdit,type AssistantSceneEditTa
 import {SceneObjectsPanel} from './SceneObjectsPanel';
 import {SceneInstanceLinks} from './SceneInstanceLinks';
 import {SceneBindingReview} from './SceneBindingReview';
+import {SceneBindingIdentityChanged,SceneMergedBindingReview} from './SceneMergedBindingReview';
 import {SourceEvidence} from './SourceEvidence';
 import {SceneBatchPanel,type SceneSnap} from './SceneBatchPanel';
 import {SceneRoutePanel,type SceneRouteControl} from './SceneRoutePanel';
@@ -354,7 +355,10 @@ export const SceneWorkspace=forwardRef<SceneWorkspaceHandle,{api:WorkbenchApi;su
         setEntryPending(false);
       }
     }}
-    catch(value){if(token===sequence.current&&!abort.signal.aborted)failed(value);}finally{done(abort);if(openRequest.current===abort)openRequest.current=null;if(mounted.current&&token===sequence.current){setBusy(false);setOpening(false);}}
+    catch(value){if(token===sequence.current&&!abort.signal.aborted){
+      failed(value instanceof ApiError&&value.code==='IDENTITY_CHANGED'
+        ?new SceneBindingIdentityChanged(sceneId,revision):value);
+    }}finally{done(abort);if(openRequest.current===abort)openRequest.current=null;if(mounted.current&&token===sequence.current){setBusy(false);setOpening(false);}}
   }
   useEffect(()=>{
     if(!base)return;const abort=controller();let running=false;
@@ -722,7 +726,10 @@ export const SceneWorkspace=forwardRef<SceneWorkspaceHandle,{api:WorkbenchApi;su
   return <section className="sw-workspace" aria-label={t('scenes')}>
     {lifecycleNotice&&<div className="sw-notice sw-success" role="status"><Check size={15}/><span>{lifecycleNotice}</span><IconBtn label={t('cancel')} onClick={()=>setLifecycleNotice('')}><X size={14}/></IconBtn></div>}
     {saveUnknown&&<div className="sw-notice" role="status"><span>{t('saveUnknown')}</span><Btn disabled={busy||!canWrite} onClick={()=>void save(anchorResult||undefined)}>{t('retry')}</Btn></div>}
-    {errorText&&!spatialDialog&&<div className="sw-notice" role="alert"><span>{errorText}</span>{entryPending&&<Btn disabled={busy} onClick={openInitialScene}>{t('retry')}</Btn>}<IconBtn label={t('cancel')} onClick={()=>setError(null)}><X size={14}/></IconBtn></div>}
+    {errorText&&!spatialDialog&&<div className="sw-notice" role="alert">
+      <span>{error instanceof SceneBindingIdentityChanged?(en?'A linked identity has changed. Review the original scene link.':'场景关联的设备身份已变化，需核对原绑定。'):errorText}</span>
+      {error instanceof SceneBindingIdentityChanged&&<SceneMergedBindingReview key={error.sceneId+':'+(error.revision??'head')} client={client} issue={error} en={en}/>}
+      {entryPending&&<Btn disabled={busy} onClick={openInitialScene}>{t('retry')}</Btn>}<IconBtn label={t('cancel')} onClick={()=>setError(null)}><X size={14}/></IconBtn></div>}
     {opening&&<SceneLoadingProgress locale={locale}/>}
     {!base&&entryPending?<></>:!base?(()=>{
       const focusedScene = list?.items.find(row => row.sceneId === selectedSceneId) ?? list?.items[0] ?? null;

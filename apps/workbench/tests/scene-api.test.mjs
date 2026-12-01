@@ -10,6 +10,53 @@ const sha256 = async data => Buffer.from(await crypto.subtle.digest('SHA-256', d
 const fixed = (data, sha, mime) => new Response(data, {headers:{'Content-Type':mime,
   'Content-Length':String(data.length), 'X-Session-Revision':'session:1', 'X-Content-SHA256':sha}});
 
+test('reviewing a merged scene binding rechecks the fixed source pair before opening its current equipment', async () => {
+  const pair = {originalUid:'old',originalName:'Former cabinet',currentUid:'new',currentName:'Current cabinet',
+    installationContextId:'unit-a',currentRevision:'equipment:4'};
+  const list = {sceneId:'scene-a',sceneRevision:'scene:7',items:[pair]};
+  const item = {entityUid:'new',entityRevision:'equipment:4'};
+  const calls = [];
+  const api = new SceneApi({request:async(path,body)=>{
+    calls.push({path,body});
+    if (path.endsWith('/merged-bindings')) return list;
+    return {item,context:{installationContextId:'unit-a'}};
+  }});
+  assert.equal((await api.mergedBindingDetail('scene-a','scene:7',pair)).item,item);
+  assert.deepEqual(calls.map(call=>call.body),[
+    {sceneId:'scene-a',sceneRevision:'scene:7'}, {entityUid:'new',expectedEntityRevision:'equipment:4'},
+    {sceneId:'scene-a',sceneRevision:'scene:7'}
+  ]);
+  for (const changed of [{currentUid:'elsewhere'},{currentRevision:'equipment:5'},{installationContextId:'unit-b'}]) {
+    calls.length=0;
+    list.items=[{...pair,...changed}];
+    await assert.rejects(api.mergedBindingDetail('scene-a','scene:7',pair),{code:'IDENTITY_CHANGED'});
+    assert.equal(calls.length,1);
+  }
+  list.items=[];
+  await assert.rejects(api.mergedBindingDetail('scene-a','scene:7',pair),{code:'IDENTITY_CHANGED'});
+  list.sceneRevision='scene:8';
+  await assert.rejects(api.mergedBindings('scene-a','scene:7'),{code:'SCENE_CHANGED'});
+});
+
+test('a withdrawn merge during the equipment read discards the response', async () => {
+  const pair={originalUid:'old',currentUid:'new',currentRevision:'r2',installationContextId:'unit-a'};
+  let items=[pair];
+  const api=new SceneApi({request:async path=>{
+    if (path.endsWith('/merged-bindings')) return {sceneId:'scene-a',sceneRevision:'r4',items};
+    items=[];
+    return {item:{entityUid:'new',entityRevision:'r2'},context:{installationContextId:'unit-a'}};
+  }});
+  await assert.rejects(api.mergedBindingDetail('scene-a','r4',pair),{code:'IDENTITY_CHANGED'});
+});
+
+test('current equipment from another installation is discarded even when the source pair was readable', async () => {
+  const pair={originalUid:'old',currentUid:'new',currentRevision:'r2',installationContextId:'unit-a'};
+  const api=new SceneApi({request:async path=>path.endsWith('/merged-bindings')
+    ?{sceneId:'scene-a',sceneRevision:'r4',items:[pair]}
+    :{item:{entityUid:'new',entityRevision:'r2'},context:{installationContextId:'unit-b'}}});
+  await assert.rejects(api.mergedBindingDetail('scene-a','r4',pair),{code:'IDENTITY_CHANGED'});
+});
+
 test('scene methods preserve exact request revisions, IDs and anchor receipt without implicit fallback', async () => {
   const calls = [];
   const transport = new WorkbenchApi(async(path, options) => {calls.push({path,options});return json({sessionRevision:'session:1'});});

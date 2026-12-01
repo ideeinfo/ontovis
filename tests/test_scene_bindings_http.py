@@ -140,6 +140,45 @@ class SceneBindingsHttpTests(unittest.TestCase):
             return {name: db.execute('select count(*) from '+name).fetchone()[0]
                 for name in ('scene_revisions', 'scene_audit', 'scene_requests', 'scene_resource_uses', 'scene_spatial_validations')}
 
+    def test_saved_merge_review_only_exposes_source_confirmed_pairs_at_that_revision(self):
+        scene, roots_only = self.bound_scene()
+        before = self.counts()
+        source = self.authority().engineering
+        source.merges[engineering.CHILD] = engineering.CABINET
+        # A source returning a successor from another installation must not disclose it.
+        source.merges[SECOND_CHILD] = engineering.CABINET
+        body = {'sceneId': scene['sceneId'], 'sceneRevision': scene['sceneRevision']}
+        self.expect(self.opened(scene), 409, 'IDENTITY_CHANGED')
+        status, review, _ = self.request(SCENES+'/merged-bindings', body)
+        self.assertEqual(status, 200, review)
+        self.assertEqual(review['sceneRevision'], scene['sceneRevision'])
+        self.assertEqual(review['items'], [{
+            'originalUid': engineering.CHILD, 'originalName': source.objects[engineering.CHILD]['displayName'],
+            'currentUid': engineering.CABINET, 'currentName': source.objects[engineering.CABINET]['displayName'],
+            'currentRevision': source.objects[engineering.CABINET]['entityRevision'], 'installationContextId': engineering.CTX}])
+        self.assertNotIn('snapshot', review)
+        self.assertNotIn(SECOND_CHILD, str(review))
+        self.assertNotIn('privateServerPath', str(review))
+        self.assertEqual(self.request(SCENES+'/merged-bindings', {**body,'sceneRevision': roots_only})[1]['items'], [])
+        source.merges[engineering.CHILD] = 'missing'
+        self.assertEqual(self.request(SCENES+'/merged-bindings', body)[1]['items'], [])
+        self.expect(self.request(SCENES+'/merged-bindings', {**body,'entityUid':engineering.CHILD}),422,'INVALID_REQUEST')
+        for invalid_revision in [None, '', ' ', 1]:
+            self.expect(self.request(SCENES+'/merged-bindings', {**body,'sceneRevision':invalid_revision}),422,'INVALID_REQUEST')
+        self.assertEqual(self.counts(), before)
+
+    def test_merge_review_rechecks_current_access_after_reading_the_source(self):
+        scene, _ = self.bound_scene()
+        account = self.authority()
+        account.engineering.merges[engineering.CHILD] = engineering.CABINET
+        def revoke(source, method, path, request):
+            if path.endswith('/objects/resolve'):
+                account.allowed = False
+        account.engineering.after = revoke
+        reply = self.request(SCENES+'/merged-bindings', {'sceneId':scene['sceneId']})
+        self.expect(reply,403,'FORBIDDEN')
+        self.assertNotIn(engineering.CABINET,str(reply[1]))
+
     def test_information_only_rename_retains_changed_binding_basis_and_full_save_protection(self):
         scene,_=self.bound_scene()
         self.authority().engineering.contexts[engineering.CTX]['hierarchyRevision']=engineering.CTX+':8'

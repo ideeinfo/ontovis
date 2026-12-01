@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 from .authority import PreviewError
 from .model_library import ModelLibrary
-from .scene_bindings import MAX_COMPONENT_BINDINGS, validate_binding_shapes
+from .scene_bindings import MAX_COMPONENT_BINDINGS, required_engineering_refs, validate_binding_shapes, validate_expectations
 from .scene_environment import validate_environment, environment_write, preserve_environment
 from .scene_organization import OrganizationError, validate_organization
 
@@ -1494,6 +1494,26 @@ class SceneLibrary:
             self._engineering_preview(result, facts)
         authorize()
         return result
+
+    def merged_bindings(self, scene_id, revision, connection_id, authorize, resolve):
+        authorize()
+        scope = {'connection_id': connection_id, 'project_code': self.project_code}
+        with self.library.connect() as db:
+            db.execute('begin')
+            scene = self._scope(db, scene_id)
+            row = self._revision(db, scene_id, scene['head_revision'] if revision is None else revision)
+            fixed = row['revision']
+            stored = db.execute('select validation from scene_spatial_validations where revision=?', (fixed,)).fetchone()
+            validation = json.loads(stored['validation']) if stored else {}
+            refs = required_engineering_refs(json.loads(row['snapshot']), binding_issues=validation.get('bindingIssues', []), **scope)
+            used = {ref['entityUid'] for ref in refs}
+            expected = validate_expectations(validation.get('engineeringExpectations', []), **scope)
+        pairs = resolve([item for item in expected if item['ref']['entityUid'] in used])
+        with self.library.connect() as db:
+            current = self._scope(db, scene_id)
+            _require(revision is not None or current['head_revision'] == fixed, 'SCENE_CHANGED', 409)
+        authorize()
+        return {'sceneId': scene_id, 'sceneRevision': fixed, 'items': pairs}
 
     @staticmethod
     def _thumbnail_public(row):

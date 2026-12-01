@@ -90,7 +90,12 @@ def assistant_model_usage(browser, dist):
         queue['modelCallsDuringBrowsing'] = len(model_calls)-after_answer
         verify(queue['pageTwo'] and queue['revokedStatus']==403 and queue['modelCallsDuringBrowsing']==0,
                'Processing queue pagination, permissions, or model usage did not match')
-        return {**details,**changed,**denied,**edited,'modelCallsDuringBrowsing':0,'modelInfo':info,'processingQueue':queue}
+        browser.open('scene-merge')
+        merge = browser.run('scene-merge',(SCRIPTS/'scene_merged_bindings.js').read_text(),facts,'review')
+        verify(merge['sourcePair'] and merge['currentDesignation'] and merge['returnedFocus'] and merge['revokedStatus']==403,
+               'Saved scene merge review or source access recheck did not match')
+        return {**details,**changed,**denied,**edited,'modelCallsDuringBrowsing':0,'modelInfo':info,'processingQueue':queue,
+                'sceneMergeReview':merge}
 
 
 def analysis_save_recovery(browser, dist):

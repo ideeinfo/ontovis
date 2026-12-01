@@ -120,7 +120,7 @@ class SceneEngineeringReader:
         return {'items': items, 'total': value['total'], 'nextCursor': token,
                 'snapshotRevision': value['snapshotRevision'], 'basisKind': 'user_declared'}
 
-    def _resolve(self, identifiers, context_id=None, *, missing_ok=False):
+    def _resolution_rows(self, identifiers, context_id):
         _require(0 < len(identifiers) <= 50 and len(set(identifiers)) == len(identifiers), 'INVALID_REQUEST', 422)
         body = {'entityUids': identifiers, 'resolutionMode': 'live'}
         if context_id is not None: body['installationContextId'] = context_id
@@ -128,12 +128,18 @@ class SceneEngineeringReader:
         _require(value.get('projectCode') == self.project_code, 'NOT_FOUND_OR_FORBIDDEN', 403)
         _require(value.get('resolutionMode') == 'live' and type(value.get('items')) is list
                  and len(value['items']) == len(identifiers))
-        result, seen = {}, set()
+        seen = set()
         for resolved in value['items']:
             _require(type(resolved) is dict)
             uid = resolved.get('requestedEntityUid')
             _require(isinstance(uid, str) and uid in identifiers and uid not in seen)
             seen.add(uid)
+        return value['items']
+
+    def _resolve(self, identifiers, context_id=None, *, missing_ok=False):
+        result = {}
+        for resolved in self._resolution_rows(identifiers, context_id):
+            uid = resolved['requestedEntityUid']
             if resolved.get('object') is None:
                 if missing_ok:
                     continue
@@ -148,6 +154,35 @@ class SceneEngineeringReader:
                          'NOT_FOUND_OR_FORBIDDEN', 403)
             result[uid] = item
         return result
+
+    def merged_bindings(self, expectations):
+        """Show source-confirmed successors only inside the original saved installation."""
+        by_context = {}
+        for expected in expectations:
+            context_id = _context_id(expected['installationContextId'])
+            by_context.setdefault(context_id, []).append(expected['ref']['entityUid'])
+        pairs = []
+        for context_id, identifiers in by_context.items():
+            for start in range(0, len(identifiers), 50):
+                for row in self._resolution_rows(identifiers[start:start + 50], context_id):
+                    if row.get('resolution') != 'merged' or row.get('reasonCode') is not None:
+                        continue
+                    original, target = row.get('object'), row.get('canonicalObject')
+                    if not isinstance(original, dict) or not isinstance(target, dict):
+                        continue
+                    uid, successor = row['requestedEntityUid'], row.get('canonicalEntityUid')
+                    if (original.get('entityUid') != uid or original.get('lifecycle') != 'merged'
+                            or not successor or successor == uid or target.get('entityUid') != successor
+                            or target.get('lifecycle') != 'active'
+                            or any(obj.get('installationContextId') != context_id or obj.get('objectScope') != 'installation'
+                                   for obj in (original, target))):
+                        continue
+                    current = _object(target)
+                    pairs.append({'originalUid': uid, 'originalName': _description(original.get('displayName'), 2000),
+                                  'currentUid': current['entityUid'], 'currentName': current['displayName'],
+                                  'currentRevision': current['entityRevision'], 'installationContextId': context_id})
+        self.authorize()
+        return sorted(pairs, key=lambda pair: (pair['originalName'], pair['originalUid']))
 
     def _context(self, identifier):
         value = self._request('GET', self.prefix + '/installations/' + identifier)

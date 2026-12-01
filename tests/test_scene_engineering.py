@@ -27,6 +27,7 @@ class SyntheticAuthority:
         self.after = None
         self.resolve_project = PROJECT
         self.resolution = 'exact'
+        self.merges = {}
         self.missing_context = False
         self.ancestor_edit = None
         self.children_edit = None
@@ -78,6 +79,12 @@ class SyntheticAuthority:
                 items.append({'requestedEntityUid': uid, 'canonicalEntityUid': uid if item else None,
                     'resolution': self.resolution if item else 'unavailable', 'reasonCode': None if item else 'NOT_FOUND_OR_FORBIDDEN',
                     'object': item, 'canonicalObject': item})
+                if item and uid in self.merges:
+                    successor = self.objects.get(self.merges[uid])
+                    items[-1].update(resolution='merged' if successor else 'unavailable',
+                        reasonCode=None if successor else 'IDENTITY_UNRESOLVED',
+                        object={**item, 'lifecycle': 'merged'}, canonicalObject=successor,
+                        canonicalEntityUid=successor['entityUid'] if successor else None)
             value = {'projectCode': self.resolve_project, 'items': items, 'resolutionMode': 'live', 'resolvedAsOf': '2026-10-22T00:00:00Z'}
         else:
             assert method == 'GET' and '/installations/' in parts.path
