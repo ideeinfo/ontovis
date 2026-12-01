@@ -1,10 +1,12 @@
 import {useEffect,useMemo,useState} from 'react';
+import {ExternalLink} from 'lucide-react';
 import {ApiError,failureMessage,type WorkbenchApi} from './api';
 import {ASSISTANT_ROOT} from './assistantApi';
 import type {TaskCandidate} from './assistantTasks';
 import {displayText} from './displayText';
 import type {FixedDocumentTarget} from './FixedDocumentPreview';
 import {Btn,Modal} from './Primitives';
+import {processingTaskLink,type NativeProcessingTarget} from './ontobaseLinks';
 
 const processingLabels:Record<string,[string,string]>={
  drawing_batch:['图纸处理批次','Drawing processing batch'],drawing_recognition:['图纸识别','Drawing recognition'],
@@ -21,6 +23,7 @@ const processingLabels:Record<string,[string,string]>={
 export type ProcessingTarget={kind:string;id:string};
 type Row=Pick<TaskCandidate,'title'|'identifier'|'documentPreview'|'completedUnits'|'totalUnits'>&{
  processingKind:string;state:string;resultState:string;submittedAt?:string;updatedAt?:string;completedAt?:string;
+ processingTarget?:NativeProcessingTarget;
 };
 type Cursor={cursor:number;boundary:string|null};
 type QueuePage={items:Row[];cursor:number;nextCursor:number|null;nextBoundary:string|null};
@@ -54,6 +57,7 @@ export function AssistantProcessingTasks({api,runId,initialQuery,initialTarget,t
  const value=response?.view===view?response.value:null;
  const error=failure?.view===view?failure.error:null;
  const page=value&&'items' in value?value:null, row=value&&'identifier' in value?value:null;
+ const nativeLink=row&&processingTaskLink(row.processingTarget,row.identifier);
  const changed=error instanceof ApiError&&error.code==='PROCESSING_TASK_LIST_CHANGED';
  function search(){setView({query:query.trim(),pages:[FIRST]});}
  return <Modal title={view.target?t('任务最新状态','Current task status'):t('资料处理任务','Processing tasks')}
@@ -89,6 +93,8 @@ export function AssistantProcessingTasks({api,runId,initialQuery,initialTarget,t
      [t('完成时间','Completed'),row.completedAt]] as const).map(([label,stamp])=>stamp&&
       <div key={label}><dt>{label}</dt><dd><time dateTime={stamp}>{new Date(stamp).toLocaleString(en?'en-GB':'zh-CN')}</time></dd></div>)}</dl>
     {row.documentPreview&&<Btn onClick={()=>onViewDocument(row.documentPreview!)}>{t('查看固定原文','View fixed source')}</Btn>}
+    {nativeLink&&<a className="ov-btn" href={nativeLink} target="_blank" rel="noopener noreferrer">
+     <ExternalLink size={14}/>{t('在 OntoBase 处理中心打开','Open in OntoBase Processing Center')}</a>}
    </article>}
   </section>
  </Modal>;

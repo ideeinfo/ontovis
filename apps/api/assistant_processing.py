@@ -87,6 +87,9 @@ def detail(reader, allowed, kind, identity):
     item = value['item']
     row = task_row(item)
     require(row['identifier'] == identity and row['processingKind'] == kind, 'SOURCE_UNAVAILABLE', 502)
+    if item['source_available']:
+        row['processingTarget'] = dict(ontobaseConnectionId=reader.connection_id, projectCode=reader.project_code,
+                                       domain=domain(kind))
     for source, target in [('submitted_at','submittedAt'), ('updated_at','updatedAt'), ('completed_at','completedAt')]:
         if item.get(source) is not None:
             try:

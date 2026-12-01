@@ -74,7 +74,7 @@ def configured_site(public, fixture):
     model_calls = []
     writer_grants = source.permissions['writer'].copy()
     tasks = [dict(id=str(uuid4()),title=f'验收工艺文件 {n:02}',kind='document_generation',
-                  state='running',result_state='not_formed',source_available=True) for n in range(1,14)]
+                  state='running',result_state='not_formed',source_available=n!=8) for n in range(1,14)]
 
     def request(account, method, path, body=None):
         route = urlsplit(path).path
@@ -239,7 +239,7 @@ def configured_site(public, fixture):
         thread = Thread(target=server.serve_forever,daemon=True)
         thread.start()
         try:
-            facts = dict(origin=origin,title=TITLE,analysisId=analysis['analysisSessionId'],sceneName=SCENE,
+            facts = dict(origin=origin,title=TITLE,projectCode=PROJECT,analysisId=analysis['analysisSessionId'],sceneName=SCENE,
                 sceneId=target['sceneId'],sceneRevision=target['sceneRevision'],instanceId=instance['sceneModelInstanceId'],
                 instanceName=instance['displayName'],versionId=fixture.version['modelVersionId'],
                 info={key:info[key] for key in ('modelAssetId','modelVersionId','displayName','sha256')})

@@ -40,8 +40,21 @@ async (page, facts, phase) => {
   await detail.getByText('处理已完成 · 结果待复核 · 4/4',{exact:true}).waitFor();
   check(updated.state==='completed'&&updated.resultState==='pending_review','Task and result states were conflated');
   check(!(await detail.innerText()).includes(updated.identifier),'Raw task ID shown in the dialog');
+  const native=detail.getByRole('link',{name:'在 OntoBase 处理中心打开',exact:true});
+  await native.waitFor();
+  const address=new URL(await native.getAttribute('href'));
+  const [tab,args]=address.hash.split('?');
+  const target=new URLSearchParams(args);
+  check(address.origin==='https://demo.ontobase.ai'&&tab==='#/runs'&&target.size===3&&
+    target.get('project')===facts.projectCode&&target.get('domain')===updated.processingKind&&target.get('task')===updated.identifier,
+    'Native link did not select the authorized project and exact task');
+  check(await native.getAttribute('target')==='_blank'&&(await native.getAttribute('rel')).includes('noreferrer'),'Native task should open separately');
   await read(button('返回任务列表',detail),'processingTasks');
   await modal.getByText('第 2 页',{exact:true}).waitFor();
+  const restricted=await read(button('查看最新状态 · 资料处理任务',modal),'processingTask');
+  await detail.getByText('资料处理任务',{exact:true}).waitFor();
+  check(!restricted.processingTarget&&!await detail.getByRole('link').count(),'A redacted task retained its native target');
+  await read(button('返回任务列表',detail),'processingTasks');
   await read(button('上一页',modal),'processingTasks');
   await modal.getByLabel('资料名称').fill('不存在的验收资料');
   await read(button('搜索',modal),'processingTasks');
@@ -54,5 +67,5 @@ async (page, facts, phase) => {
   await modal.waitFor({state:'hidden'});
   await open.and(page.locator(':focus')).waitFor({timeout:5000});
   await read(open,'processingTasks');
-  return {pageTwo:true,currentStatus:updated.state,reviewStatus:updated.resultState,search:true,focusRestored:true};
+  return {pageTwo:true,currentStatus:updated.state,reviewStatus:updated.resultState,exactNativeTarget:true,restrictedLinkHidden:true,search:true,focusRestored:true};
 }

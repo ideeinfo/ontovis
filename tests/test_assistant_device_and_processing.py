@@ -14,7 +14,7 @@ def identifier():
 
 class AssistantDeviceAndProcessingTests(unittest.TestCase):
     def setUp(self):
-        self.engineering=SimpleNamespace(prefix='/api/v1/projects/P',_request=Mock())
+        self.engineering=SimpleNamespace(prefix='/api/v1/projects/P',project_code='P',connection_id='source-a',_request=Mock())
         self.tools=ProjectTools(SimpleNamespace(reader=self.engineering),Mock(),['object','document'],('Private Project',))
         self.a=dict(displayName='Machine 1',entityUid='e1',entityRevision='r4',equipmentState='active')
         self.b=dict(displayName='Machine 2',entityUid='e2',entityRevision='r3',equipmentState='active')
@@ -162,6 +162,7 @@ class AssistantDeviceAndProcessingTests(unittest.TestCase):
                     actions={'retry':True},summary={'model':'private-binding'})
         self.engineering._request.return_value={'item':source}
         row=detail(self.engineering,{'document'},'document_generation',task_id)
+        self.assertEqual(dict(ontobaseConnectionId='source-a',projectCode='P',domain='document_generation'),row['processingTarget'])
         self.assertEqual(source['version_id'],row['documentPreview']['contentVersionId'])
         self.assertEqual(source['updated_at'],row['updatedAt'])
         self.assertNotIn('private-',str(row))
@@ -170,6 +171,7 @@ class AssistantDeviceAndProcessingTests(unittest.TestCase):
         removed=detail(self.engineering,{'document'},'document_generation',task_id)
         self.assertNotIn('检修手册',str(removed))
         self.assertNotIn('documentPreview',removed)
+        self.assertNotIn('processingTarget',removed)
         self.assertNotIn('submittedAt',removed)
         source['id']=identifier()
         with self.assertRaises(PreviewError) as mismatched:
