@@ -2,7 +2,7 @@ import {displayText} from './displayText';
 import {materialKindLabel} from './analysisMaterials';
 import type {AssistantRun} from './assistantApi';
 import {Btn} from './Primitives';
-import {adoptedModelTarget,equipmentConfigurationTarget,taskActionNames,taskMaterialName,taskResultReceipt,type AssistantModelTarget,type TaskCandidate} from './assistantTasks';
+import {adoptedModelTarget,equipmentConfigurationTarget,equipmentResultContext,taskActionNames,taskMaterialName,taskResultReceipt,type AssistantModelTarget,type TaskCandidate} from './assistantTasks';
 import type {EquipmentConfigurationTarget} from './equipmentApi';
 import type {AssistantSceneTarget} from './assistantScene';
 import type {DeviceMaterialsTarget} from './AssistantDeviceMaterials';
@@ -61,8 +61,11 @@ export function AssistantTaskResult({run,en,locked,cards,onLocateCard,onExecute,
     </article>;
    }
    return <article key={row.key}><div><strong>{name}</strong>
-    {row.kind==='equipment_configuration'?<><small>{[row.installation,row.deviceCode,row.identifier].filter(Boolean).join(' · ')}</small>
-     <p>{row.configurationId?row.configuration+' · '+row.modelCount+' '+t('个固定模型','fixed models'):t('当前无已保存的采用配置','No saved configuration for the current adoption')}</p></>:
+    {row.kind==='equipment_configuration'?<><small>{displayText(equipmentResultContext(row,en))}</small>
+     <p>{row.configurationId
+       ?[row.configuration?t('配置 ','Configuration ')+displayText(row.configuration):t('已保存配置','Saved configuration'),
+         typeof row.modelCount==='number' && row.modelCount+' '+t('个固定模型','fixed models')].filter(Boolean).join(' · ')
+       :t('当前无已保存的采用配置','No saved configuration for the current adoption')}</p></>:
     scene?<><small title={version}>{t('保存版本','Saved revision')} · {version.replace(/^scene:/,'').slice(0,8)}</small>
      <p>{row.instanceCount} {t('个实例','instances')}</p></>:adopted?<>
      <small title={version}>{t('固定模型版本','Fixed model revision')} · {version.slice(0,8)} · {row.representation==='appearance'?t('外观版','Exterior'):row.representation==='detailed'?t('完整版','Full model'):t('表示用途未登记','Representation not recorded')}{row.state==='deleted'?' · '+t('模型在回收站','Model in trash'):''}</small>

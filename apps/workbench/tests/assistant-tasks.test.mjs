@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adoptedModelTarget,equipmentConfigurationTarget,checkedTaskSnapshot,snapshotDigest,canApplyFreshTask,assistantEditReview,isTaskAddition,taskMaterialName,taskResultReceipt} from '../src/assistantTasks.ts';
+import {adoptedModelTarget,equipmentConfigurationTarget,equipmentResultContext,checkedTaskSnapshot,snapshotDigest,canApplyFreshTask,assistantEditReview,isTaskAddition,taskMaterialName,taskResultReceipt} from '../src/assistantTasks.ts';
 import {assistantSendBlocker} from '../src/assistantApi.ts';
 import {blankAnalysisDraft} from '../src/analysisDraftState.ts';
 import {assistantEntrySeed} from '../src/analysisSources.ts';
@@ -36,6 +36,16 @@ test('the adopted model viewer uses the fixed pair returned by the catalogue',()
  for(const invalid of [{kind:'scene'},{kind:'model'},{version:2},{identifier:''},{version:''}]){
   assert.equal(adoptedModelTarget({...row,...invalid}),null);
  }
+});
+test('device results display the installation and engineering designation while retaining the hidden target',()=>{
+ const identifier='entity:2f87a604-6465-49cd-84e7-36df76b1f21c';
+ const row={kind:'equipment_configuration',identifier,version:'r3',configurationId:'config',configurationRevision:'config:5'};
+ assert.equal(equipmentResultContext({...row,installation:'辅助柜',deviceCode:'+AC1-2Q1'},false),'安装设备 · 辅助柜 · +AC1-2Q1');
+ assert.equal(equipmentResultContext({...row,installation:'柜 A',deviceCode:'柜 A'},false),'安装设备 · 柜 A');
+ assert.equal(equipmentResultContext({...row,installation:identifier,deviceCode:'Demo:OBJ:3087'},true),'Installed equipment');
+ assert.equal(equipmentResultContext(row,false),'安装设备');
+ assert.equal(taskMaterialName(identifier,false),'名称未登记');
+ assert.equal(equipmentConfigurationTarget(row).device.entityUid,identifier);
 });
 test('same-name devices open the exact fixed configuration and adoption identity',()=>{
  const row={kind:'equipment_configuration',title:'Identical name',identifier:'device-a',version:'device-a:3',configurationId:'config',configurationRevision:'config:5'};

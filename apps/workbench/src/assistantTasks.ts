@@ -65,10 +65,16 @@ export function isTaskAddition(task:EngineeringTask|undefined,keys:string[]){
  return keys.length>0||task?.plan.actions.length===1&&task.plan.actions[0].kind==='add_results';
 }
 
-const internalNames=/^(?:[\w.-]+:OBJ:[\w.-]+|(?:r)?[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?::\d+)?|[a-f\d]{32,64})$/i;
+const internalNames=/^(?:[\w.-]+:OBJ:[\w.-]+|(?:entity:|r)?[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?::\d+)?|[a-f\d]{32,64})$/i;
 export function taskMaterialName(title:string|undefined,en:boolean){
  const name=title?.trim();
  return name&&!internalNames.test(name)?name:en?'Name not recorded':'名称未登记';
+}
+
+export function equipmentResultContext(row:TaskCandidate,en:boolean){
+ const labels=[row.installation,row.deviceCode]
+  .map(value=>value?.trim()).filter(value=>value && value!==row.identifier && !internalNames.test(value));
+ return [en?'Installed equipment':'安装设备',...new Set(labels)].join(' · ');
 }
 
 export function taskResultReceipt(receipts:TaskReceipt[],row:TaskCandidate){
