@@ -10,31 +10,23 @@ import type {FixedDocumentTarget} from './FixedDocumentPreview';
 import {AssistantModelSceneList,AssistantModelUsage,type ModelUsagePage,type ModelUsageQuery} from './AssistantModelUsage';
 import type {CanvasCard} from './analysisCanvas';
 
-const processingLabels:Record<string,[string,string]>={
- drawing_batch:['图纸处理批次','Drawing processing batch'],drawing_recognition:['图纸识别','Drawing recognition'],
- drawing_import:['图纸导入','Drawing import'],document_batch:['资料导入批次','Document import batch'],
- document_source:['原文处理','Source processing'],document_generation:['知识生成','Knowledge generation'],
- photo:['照片关联','Photo association'],knowledge_import:['知识导入','Knowledge import'],knowledge_release:['知识发布','Knowledge release'],
- queued:['排队中','Queued'],running:['处理中','Running'],awaiting_input:['等待输入','Awaiting input'],completed:['处理已完成','Processing complete'],
- failed:['处理失败','Processing failed'],cancelled:['已取消','Cancelled'],unknown:['状态待确认','Status unconfirmed'],
- not_formed:['结果尚未形成','Result unavailable'],applied:['已应用','Applied'],pending_review:['结果待复核','Result pending review'],
- available:['结果可查看','Result available'],source_ready:['原文已准备','Source ready'],published:['已发布','Published'],
- superseded:['已被新版本替代','Superseded'],withdrawn:['已撤回','Withdrawn'],
-};
+import {ProcessingStatus,type ProcessingTarget} from './AssistantProcessingTasks';
 
-export function AssistantTaskResult({run,en,locked,cards,onLocateCard,onExecute,onPage,onHandoff,onViewScene,onViewDevice,onViewDocument,onViewModel,onViewConfiguration,onViewCandidate,loadModelUsage,hasUnsaved=false,operationFailure,onRetryAddition}:{
+export function AssistantTaskResult({run,en,locked,cards,onLocateCard,onExecute,onPage,onHandoff,onViewScene,onViewDevice,onViewDocument,onViewModel,onViewConfiguration,onViewCandidate,onViewProcessing,loadModelUsage,hasUnsaved=false,operationFailure,onRetryAddition}:{
  run:AssistantRun;en:boolean;locked:boolean;onExecute?:(keys:string[])=>void;onPage:(index:number)=>void;onHandoff?:()=>void;
  cards:CanvasCard[];onLocateCard:(card:CanvasCard)=>void;
  onViewScene?:(target:AssistantSceneTarget,trigger?:HTMLButtonElement)=>void;onViewDevice?:(target:DeviceMaterialsTarget)=>void;
  onViewDocument?:(target:FixedDocumentTarget)=>void;onViewModel?:(target:AssistantModelTarget,trigger:HTMLButtonElement)=>void;
  onViewConfiguration?:(target:EquipmentConfigurationTarget,title:string)=>void;
+ onViewProcessing?:(query:string,trigger:HTMLButtonElement,target?:ProcessingTarget)=>void;
  onViewCandidate?:(candidate:TaskCandidate,trigger:HTMLButtonElement)=>void;
  loadModelUsage?:(query:ModelUsageQuery,signal:AbortSignal)=>Promise<ModelUsagePage>;hasUnsaved?:boolean;
  operationFailure?:string;onRetryAddition?:()=>void}){
  const task=run.result?.task;if(!task)return null;
  if(!onHandoff&&!task.results.length&&!task.plan.actions.length&&!task.receipts.length&&!task.trace.length&&!task.graphs.length)return null;
  const t=(zh:string,english:string)=>en?english:zh;
- const processingLabel=(key?:string)=>processingLabels[key??'']?.[en?1:0];
+ const processing=task.trace.find(trace=>trace.tool==='processing_tasks'&&trace.state==='complete');
+ const processingQuery=processing?.query??task.plan.queries.find(q=>q.tool==='processing_tasks')?.query??'';
  const materialKind=(key?:string)=>materialKindLabel(key,en);
  const linked=task.linkedAnchorRef!==undefined;
  const results=linked?task.results.filter(row=>!taskResultReceipt(task.receipts,row)):task.results;
@@ -78,10 +70,7 @@ export function AssistantTaskResult({run,en,locked,cards,onLocateCard,onExecute,
      <small>{row.instanceCount? t('已保存场景共引用','References across saved scenes')+' '+row.instanceCount:t('暂无已保存场景引用','No saved scene references')}</small>
      <AssistantModelSceneList scenes={row.scenes} modelVersionId={model?.modelVersionId} en={en} locked={locked} onViewScene={onViewScene}/>
      {row.moreScenes&&<small>{t('还有场景引用未展开','More saved scene references')}</small>}</>:
-     row.kind==='processing_task'?<>
-      <small>{processingLabel(row.processingKind)}</small>
-      <p>{processingLabel(row.state)} · {processingLabel(row.resultState)}{row.totalUnits!==undefined?' · '+row.completedUnits+'/'+row.totalUnits:''}</p>
-     </>:device?<small>{t('已登记安装设备','Registered installation')}</small>:
+     row.kind==='processing_task'?<ProcessingStatus row={row} en={en}/>:device?<small>{t('已登记安装设备','Registered installation')}</small>:
      row.kind==='material_unavailable'?<small>{t('固定版本','Fixed version')} v{version} · {t('原文暂不可查看','Preview unavailable')}</small>:
      row.documentPreview&&typeof row.version==='number'?<small>{materialKind(row.kind)} · {t('设备适用资料','Applicable material')} · v{version}</small>:<>
      <small>{materialKind(row.kind)}{row.kind==='work_order'?' · '+row.identifier:''}{row.simulated?' · '+t('测试记录','Test record'):''}</small>
@@ -91,10 +80,14 @@ export function AssistantTaskResult({run,en,locked,cards,onLocateCard,onExecute,
      {model&&onViewModel&&<Btn aria-haspopup="dialog" disabled={locked} onClick={event=>onViewModel(model,event.currentTarget)}>{t('查看固定模型','View fixed model')}</Btn>}
      {configuration&&onViewConfiguration&&<Btn aria-haspopup="dialog" disabled={locked} onClick={()=>onViewConfiguration(configuration,row.kind==='adopted_model'?row.configuration??row.title:row.title)}>{t('查看设备配置','View device configuration')}</Btn>}
      {device&&onViewDevice&&<Btn disabled={locked} onClick={()=>onViewDevice({entityUid:row.identifier,entityRevision:version,title:row.title,showDrawings:row.showDrawings})}>{t('查看设备资料','View materials')}</Btn>}
+     {row.kind==='processing_task'&&row.processingKind&&onViewProcessing&&processing&&
+      <Btn aria-haspopup="dialog" disabled={locked} onClick={e=>onViewProcessing(processingQuery,e.currentTarget,{kind:row.processingKind!,id:row.identifier})}>{t('查看最新状态','View current status')}</Btn>}
      {row.documentPreview&&onViewDocument&&<Btn disabled={locked} onClick={()=>onViewDocument(row.documentPreview!)}>{t('查看原文','View source')}</Btn>}
      {add}
     </div></article>;
   })}</div></>}
+  {processing&&onViewProcessing&&<Btn aria-haspopup="dialog" disabled={locked}
+   onClick={e=>onViewProcessing(processingQuery,e.currentTarget)}>{t('浏览处理任务','Browse processing tasks')}</Btn>}
   {loadModelUsage&&task.trace.some(row=>row.tool==='adopted_models'&&row.state==='complete')&&
    <AssistantModelUsage loadPage={loadModelUsage} en={en} locked={locked} onViewScene={onViewScene}/>}
   {!!task.plan.actions.length&&(!linked||!task.receipts.length)&&<div className="as-proposed-actions"><h4>{t('画布操作','Canvas actions')}</h4>{hasUnsaved&&task.plan.actions.some(a=>a.kind==='save')&&<p>{t('当前还有未保存内容；执行将保存整张画布，包括这些已有修改。','This canvas has unsaved edits. Applying this plan saves the whole canvas, including those edits.')}</p>}<ul>{task.plan.actions.map((action,i)=><li key={i}>{taskActionNames[action.kind]?.[en?1:0]??action.kind}{displayText(action.text&&['rename','add_note','add_relation','update_note','append_note','rename_card','group_cards','rename_group','update_relation','add_support','add_contradiction','add_reference','restore_revision','set_window'].includes(action.kind)?' · '+action.text:'')}</li>)}</ul>{task.mode==='cockpit_query'?<p>{t('驾驶舱仅查询。请转到后台执行这些操作。','Cockpit is query only. Open the workbench to execute these actions.')}</p>:onExecute&&<Btn primary disabled={locked||!!task.receipts.length} onClick={()=>onExecute([])}>{hasUnsaved&&task.plan.actions.some(a=>a.kind==='save')?t('应用并保存全部草稿','Apply and save entire draft'):t('执行画布操作','Apply canvas actions')}</Btn>}<small>{t('修改先进入草稿，可撤销；仅明确的保存指令会保存。','Edits enter the draft and can be undone. Saving requires an explicit instruction.')}</small></div>}

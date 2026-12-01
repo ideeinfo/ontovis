@@ -303,8 +303,11 @@ class ProjectTools:
         gaps=[]
         if any(trace['state']!='complete' for trace in self.trace):
             gaps.append(dict(text='有读取未完成。可在检索过程查看原因。',refs=[]))
-        if any(trace.get('truncated') for trace in self.trace):
-            gaps.append(dict(text='只显示本轮读取的范围。可按更具体的名称继续查找。',refs=[]))
+        partial={trace['tool'] for trace in self.trace if trace.get('truncated')}
+        if partial:
+            message=('本轮列出任务首页。打开「浏览处理任务」可查看后续页面。' if partial=={'processing_tasks'}
+                     else '只显示本轮读取的范围。可按更具体的名称继续查找。')
+            gaps.append(dict(text=message,refs=[]))
         return dict(observations=self.catalogue_observations,hypotheses=[],gaps=gaps,nextSteps=[])
 
     def query(self,q,*,replay=None,drawings=False):

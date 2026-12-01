@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from mimetypes import guess_type
 from threading import Event, Thread
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from apps.api.assistant_store import DEFAULT
@@ -73,6 +73,8 @@ def configured_site(public, fixture):
     revoked = Event()
     model_calls = []
     writer_grants = source.permissions['writer'].copy()
+    tasks = [dict(id=str(uuid4()),title=f'验收工艺文件 {n:02}',kind='document_generation',
+                  state='running',result_state='not_formed',source_available=True) for n in range(1,14)]
 
     def request(account, method, path, body=None):
         route = urlsplit(path).path
@@ -84,6 +86,16 @@ def configured_site(public, fixture):
                 raise PreviewError(403,'FORBIDDEN')
             return dict(serviceRef=DEFAULT['serviceRef'],purpose='ontovis_analysis',serviceRevision='a'*64,
                         accessRevision=PROJECT+':'+role,enabled=True,canRun=True,modelId='synthetic-model')
+        if method=='GET' and route==f'/api/v1/projects/{PROJECT}/processing-tasks':
+            query=parse_qs(urlsplit(path).query)
+            start,size=int(query['cursor'][0]),int(query['limit'][0])
+            matches=[job for job in tasks if query.get('q',[''])[0] in job['title']]
+            return dict(items=matches[start:start+size],next_cursor=start+size if start+size<len(matches) else None)
+        if method=='GET' and route.startswith(f'/api/v1/projects/{PROJECT}/processing-tasks/document_generation/'):
+            job=next((job for job in tasks if job['id']==route.rsplit('/',1)[-1]),None)
+            if not job:raise PreviewError(404,'NOT_FOUND_OR_FORBIDDEN')
+            return dict(item={**job,'state':'completed','result_state':'pending_review','completed_units':4,
+                              'total_units':4,'updated_at':'2026-12-01T00:30:00+00:00'})
         if route.startswith(f'/api/v1/projects/{PROJECT}/equipment') or route.startswith('/api/v1/equipment-catalog/'):
             return equipment.request(method,path,body)
         if route.endswith(('/objects/resolve','/relations','/ancestors')) or '/installations/' in route:
@@ -97,7 +109,8 @@ def configured_site(public, fixture):
         model_calls.append(phase)
         common = dict(usage={},modelCalls=1,engineeringConfirmation=False,purpose='ontovis_analysis',serviceRevision='a'*64)
         if phase=='plan':
-            return dict(common,plan=dict(intent='query',queries=[dict(tool='adopted_models',query='',faultCode='',orderId='')],actions=[]))
+            tool='processing_tasks' if '资料处理' in body.get('question','') else 'adopted_models'
+            return dict(common,plan=dict(intent='query',queries=[dict(tool=tool,query='',faultCode='',orderId='')],actions=[]))
         return dict(common,answer=dict(observations=[dict(text='已读取合成项目采用模型的使用清单。',refs=['E1'])],
                                        hypotheses=[],gaps=[],nextSteps=[]))
 

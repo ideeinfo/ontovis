@@ -2,6 +2,7 @@ import {displayText} from './displayText';
 import {useEffect,useId,useMemo,useRef,useState} from 'react';
 import {Plus,RefreshCw,Send,Square,ChevronDown,History} from 'lucide-react';
 import {AssistantTaskResult} from './AssistantTaskResult';
+import {AssistantProcessingTasks,type ProcessingTarget} from './AssistantProcessingTasks';
 import type {ModelUsagePage} from './AssistantModelUsage';
 import {AssistantSceneViewer} from './AssistantSceneViewer';
 import {AssistantModelViewer} from './AssistantModelViewer';
@@ -58,6 +59,7 @@ export function AssistantPanel({api,cards,receipt,en,canAddNote,onFocus,onAddNot
  const [sourceView,setSourceView]=useState<AssistantPreviewTarget|null>(null);
  const [sceneView,setSceneView]=useState<{target:AssistantSceneTarget;workbench:boolean;trigger?:HTMLButtonElement}|null>(null);
  const [deviceView,setDeviceView]=useState<DeviceMaterialsTarget|null>(null);
+ const [processingView,setProcessingView]=useState<{runId:string;context:string;query:string;target?:ProcessingTarget;trigger:HTMLButtonElement}|null>(null);
  const [documentView,setDocumentView]=useState<FixedDocumentTarget|null>(null);
  const [configurationView,setConfigurationView]=useState<{target:EquipmentConfigurationTarget;title:string;context:string;workbench:boolean}|null>(null);
  const [modelView,setModelView]=useState<{target:AssistantModelTarget;context:string;workbench:boolean;trigger:HTMLButtonElement}|null>(null);
@@ -70,7 +72,7 @@ export function AssistantPanel({api,cards,receipt,en,canAddNote,onFocus,onAddNot
  const context=`${api.epoch}:${api.revision}:${receipt?.analysisSessionId}:${receipt?.analysisRevision}:${mode}`;
  const current=useRef(context);current.current=context;
  const alive=useRef(true),scope=useRef<AssistantApi|null>(null);
- useEffect(()=>{alive.current=true;automatic.current=null;setRun(null);setError(null);setPending(null);setSummaries(null);setConversation(null);setConversations([]);setTurns([]);setHasEarlier(false);setLoadingHistory(false);setTransferRun(null);setSourceView(null);setSceneView(null);setDeviceView(null);setDocumentView(null);setModelView(null);setConfigurationView(null);historyGeneration.current++;setQuestion(initialQuestion??'');if(initialQuestion)onInitialQuestionUsed?.();
+ useEffect(()=>{alive.current=true;automatic.current=null;setRun(null);setError(null);setPending(null);setSummaries(null);setConversation(null);setConversations([]);setTurns([]);setHasEarlier(false);setLoadingHistory(false);setTransferRun(null);setSourceView(null);setSceneView(null);setDeviceView(null);setDocumentView(null);setProcessingView(null);setModelView(null);setConfigurationView(null);historyGeneration.current++;setQuestion(initialQuestion??'');if(initialQuestion)onInitialQuestionUsed?.();
   setPollState('reading');setShowPrompts(true);setCardPickerOpen(false);setHistoryOpen(false);setContextOpen(false);composing.current=false;
   const fixed=new AssistantApi(api.assistantScope());scope.current=fixed;
   return()=>{alive.current=false;const previous=latest.current;if(running(previous))void fixed.cancel(previous!).catch(()=>{});};
@@ -221,6 +223,7 @@ export function AssistantPanel({api,cards,receipt,en,canAddNote,onFocus,onAddNot
    <AssistantTaskResult hasUnsaved={hasUnsaved} run={item} cards={cards} onLocateCard={onFocus} onHandoff={onHandoff?()=>onHandoff(item):undefined} en={en} locked={locked||executionPending}
     operationFailure={operationFailure?.runId===item.runId&&operationFailure.context===context?assistantMessage(operationFailure.error,en):undefined}
     onRetryAddition={()=>retryQuestion(item)} onExecute={!queryOnly&&onApplyTask?keys=>void executeTask(item,keys):undefined}
+    onViewProcessing={(query,trigger,target)=>setProcessingView({runId:item.runId,context,query,trigger,target})}
     onViewCandidate={(candidate,trigger)=>setSourceView({runId:item.runId,candidate,trigger})}
     onPage={index=>void taskPage(item,index)} loadModelUsage={(query,signal)=>api.assistantScope().request<ModelUsagePage>(ASSISTANT_ROOT+'/task-page',{runId:item.runId,modelUsage:query},signal)} onViewScene={(target,trigger)=>setSceneView({target,trigger,workbench:item.result?.task?.mode==='workbench'})} onViewDevice={setDeviceView} onViewDocument={setDocumentView} onViewModel={(target,trigger)=>setModelView({target,trigger,context,workbench:item.result?.task?.mode==='workbench'})} onViewConfiguration={(target,title)=>setConfigurationView({target,title,context,workbench:item.result?.task?.mode==='workbench'})}/></div>;
  const loadEarlier=hasEarlier&&conversation&&<Btn disabled={locked} onClick={()=>void openConversation(conversation.conversationId,true)}>{t('载入更早对话','Load earlier turns')}</Btn>;
@@ -263,6 +266,9 @@ export function AssistantPanel({api,cards,receipt,en,canAddNote,onFocus,onAddNot
     onEdit={!queryOnly&&modelView.workbench?onEditModelInfo:undefined}/>}
   {configurationView?.context===context&&<AssistantEquipmentConfiguration api={api} key={context+':'+configurationView.target.configurationId} target={configurationView.target} title={displayText(configurationView.title)} en={en} onClose={()=>setConfigurationView(null)}
     onEdit={!queryOnly&&configurationView.workbench&&onEditEquipment?target=>{setConfigurationView(null);onEditEquipment(target);}:undefined}/>}
+  {processingView?.context===context&&<AssistantProcessingTasks key={processingView.runId} api={api} runId={processingView.runId}
+   initialQuery={processingView.query} initialTarget={processingView.target} trigger={processingView.trigger}
+   en={en} onClose={()=>setProcessingView(null)} onViewDocument={setDocumentView}/>}
   {documentView&&<FixedDocumentPreview api={api} item={documentView} en={en} onClose={()=>setDocumentView(null)}/>}
   {sceneView&&<AssistantSceneViewer api={api} target={sceneView.target} en={en} onClose={()=>setSceneView(null)}
     onCloseAutoFocus={event=>{if(sceneView.trigger?.isConnected){event.preventDefault();sceneView.trigger.focus();}}}

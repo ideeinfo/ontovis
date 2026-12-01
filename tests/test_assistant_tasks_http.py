@@ -418,7 +418,7 @@ class TaskHttpTests(unittest.TestCase):
         def request(instance,method,path,body=None):
             if path=='/api/v1/projects/Demo-PDS/processing-tasks?q=&cursor=0&limit=6':
                 self.assertEqual('GET',method)
-                return dict(items=[task],next_cursor=6)
+                return dict(items=[task,*[{**task,'id':str(uuid4())} for _ in range(5)]],next_cursor=6)
             return authority(instance,method,path,body)
 
         with patch.object(fixture.ProjectsAuthority,'request',request), \
@@ -440,6 +440,33 @@ class TaskHttpTests(unittest.TestCase):
         self.assertEqual([],result['answer']['nextSteps'])
         self.assertEqual(['E1'],result['answer']['observations'][0]['refs'])
         self.assertTrue(result['answer']['gaps'])
+
+        live=dict(runId=run['runId'],processingTasks=dict(query='按名称',cursor=0,boundary=None))
+        target=dict(runId=run['runId'],processingTask=dict(kind='drawing_recognition',id=task['id']))
+        later={**task,'state':'completed','result_state':'applied','updated_at':'2026-12-01T01:02:03Z'}
+        def current(instance,method,path,body=None):
+            if '/processing-tasks' in path:
+                self.assertEqual('GET',method)
+                if '/processing-tasks/drawing/' in path:
+                    self.assertTrue(path.endswith(task['id']))
+                    return {'item':later}
+                return {'items':[later],'next_cursor':None}
+            return authority(instance,method,path,body)
+        with (patch.object(fixture.ProjectsAuthority,'request',current),
+              patch('apps.api.assistant_task_api.call_source') as provider):
+            status,listing=self.request('task-page',live)
+            self.assertEqual(200,status,listing)
+            self.assertEqual([task['id']],[r['identifier'] for r in listing['items']])
+            status,updated=self.request('task-page',target)
+            self.assertEqual(200,status,updated)
+            self.assertEqual(('completed','applied'),(updated['state'],updated['resultState']))
+            self.assertEqual('unknown',self.request('status',dict(runId=run['runId']))[1]['result']['task']['results'][0]['state'])
+            self.assertEqual(404,self.request('task-page',target,project='B')[0])
+            self.assertEqual(422,self.request('task-page',{**target,'processingTasks':live['processingTasks']})[0])
+            with patch.dict(fixture.ProjectsAuthority.permissions['member'],{},clear=True):
+                self.assertIn(self.request('task-page',live)[0],(403,404))
+                self.assertIn(self.request('task-page',target)[0],(403,404))
+            provider.assert_not_called()
 
     def test_scene_candidate_cannot_create_a_draft_or_cross_project_scope(self):
         scene = dict(sceneId=str(uuid4()), displayName='Crystal Rig', headRevision='scene:' + str(uuid4()), instanceCount=91)

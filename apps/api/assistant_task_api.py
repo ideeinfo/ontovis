@@ -78,6 +78,24 @@ def handle(action,body,sessions,row,sid,project,actor,access,runtime,service,pre
     require(runtime.store.policy(project)['revision']==record['policy_revision'],'ASSISTANT_POLICY_CHANGED',409)
     selected=service(original['taskId'])
     require(selected.get('canRun') and selected['serviceRevision']==record['service_revision'],'ASSISTANT_CONFIGURATION_CHANGED',409)
+    if action=='task-page' and ('processingTasks' in body or 'processingTask' in body):
+        from . import assistant_processing
+        require(any(trace['tool']=='processing_tasks' and trace['state']=='complete' for trace in task['trace']),
+                'ASSISTANT_TOOL_NOT_ALLOWED',403)
+        allowed=runtime.store.policy(project)['policy']['allowedKinds']
+        reader=project_reader(authorize).reader
+        if 'processingTasks' in body:
+            options=body['processingTasks']
+            require(set(body)=={'runId','processingTasks'} and type(options) is dict
+                    and set(options)=={'query','cursor','boundary'})
+            value=assistant_processing.page(reader,allowed,options['query'],options['cursor'],options['boundary'])
+        else:
+            target=body['processingTask']
+            require(set(body)=={'runId','processingTask'} and type(target) is dict and set(target)=={'kind','id'})
+            value=assistant_processing.detail(reader,allowed,target['kind'],target['id'])
+        authorize(True)
+        require(runtime.store.policy(project)['revision']==record['policy_revision'],'ASSISTANT_POLICY_CHANGED',409)
+        return value
     if action=='task-page' and 'modelUsage' in body:
         fields={'query','sceneName','page','expectedSnapshotRevision'}
         usage=body['modelUsage']

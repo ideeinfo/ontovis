@@ -28,7 +28,7 @@ export type SelectedEvidenceRead={evidenceRefId:string;kind:string}&(
 );
 export type EditReview={target:'card'|'group'|'relation'|'result'|'instruction'|'refresh';message:string;legacyGap?:string};
 export type EngineeringTask={mode:'workbench'|'cockpit_query';baseDigest:string;plan:{intent:'query'|'edit';queries:{tool:string;query:string;faultCode:string}[];actions:{kind:string;targets:string[];text:string;x:number|null;y:number|null}[]};
- results:TaskCandidate[];graphs:{kind:'engineering'|'knowledge';graph:Record<string,unknown>}[];trace:{tool:string;state:string;count?:number;total?:number;nextCursor?:number|string|null;reason?:string;truncated?:boolean;scope?:string}[];
+ results:TaskCandidate[];graphs:{kind:'engineering'|'knowledge';graph:Record<string,unknown>}[];trace:{tool:string;state:string;count?:number;total?:number;nextCursor?:number|string|null;query?:string;reason?:string;truncated?:boolean;scope?:string}[];
  reads:number;selectedReads?:SelectedEvidenceRead[];receipts:TaskReceipt[];execution:string;disposition?:boolean;editReview?:EditReview;linkedAnchorRef?:string|null};
 
 export function assistantEditReview(task:EngineeringTask|undefined,gaps:{text:string;refs:string[]}[]=[]):EditReview|undefined{

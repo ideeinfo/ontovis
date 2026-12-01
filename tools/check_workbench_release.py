@@ -75,7 +75,22 @@ def assistant_model_usage(browser, dist):
             browser.open(role)
             info[mode] = browser.run(role,info_script,facts,mode)
         verify_info(info['edit']['savedRevision'])
-        return {**details,**changed,**denied,**edited,'modelCallsDuringBrowsing':0,'modelInfo':info}
+        processing_script = (SCRIPTS/'assistant_processing.js').read_text()
+        before = len(model_calls)
+        asked = browser.run('models',processing_script,facts,'ask')
+        verify(asked['ready'] and model_calls[before:]==['plan','answer'],
+               f'Processing question in analysis mode produced unexpected phases {model_calls[before:]!r}')
+        after_answer = len(model_calls)
+        queue = browser.run('models',processing_script,facts,'browse')
+        revoked.set()
+        try:
+            queue.update(browser.run('models',processing_script,facts,'revoke'))
+        finally:
+            revoked.clear()
+        queue['modelCallsDuringBrowsing'] = len(model_calls)-after_answer
+        verify(queue['pageTwo'] and queue['revokedStatus']==403 and queue['modelCallsDuringBrowsing']==0,
+               'Processing queue pagination, permissions, or model usage did not match')
+        return {**details,**changed,**denied,**edited,'modelCallsDuringBrowsing':0,'modelInfo':info,'processingQueue':queue}
 
 
 def analysis_save_recovery(browser, dist):

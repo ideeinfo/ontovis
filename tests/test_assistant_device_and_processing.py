@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from apps.api.assistant_tasks import ProjectTools, replay_equipment_context, validate_plan
@@ -93,7 +94,7 @@ class AssistantDeviceAndProcessingTests(unittest.TestCase):
                  completed_units=81,total_units=81,summary=dict(error='private exception',model='private binding'))
         removed={**row,'id':identifier(),'source_available':False,'title':'Removed document'}
         photo={**row,'id':identifier(),'kind':'photo','title':'Hidden photo'}
-        self.engineering._request.return_value=dict(items=[row,removed,photo],next_cursor=6)
+        self.engineering._request.return_value=dict(items=[row,removed,photo,*[{**photo,'id':identifier()} for _ in range(3)]],next_cursor=6)
         self.ask('processing_tasks','Engineering manual')
         self.engineering._request.assert_called_once_with('GET','/api/v1/projects/P/processing-tasks?q=Engineering+manual&cursor=0&limit=6')
         self.assertEqual(1,self.tools.reads)
@@ -120,3 +121,62 @@ class AssistantDeviceAndProcessingTests(unittest.TestCase):
             self.assertEqual(plan,validate_plan(plan,**{kind:True}))
             with self.assertRaises(PreviewError):
                 validate_plan({**plan,'intent':'edit'},**{kind:True})
+
+    def test_live_queue_reads_past_fifty_and_detects_a_shift_even_at_a_hidden_photo(self):
+        from apps.api import assistant_processing as processing
+        jobs=[dict(title=f'资料 {i}',id=identifier(),kind='photo' if i%6==5 else 'document_generation',
+                   state='queued',result_state='not_formed',source_available=True) for i in range(65)]
+        def request(method,path):
+            self.assertEqual('GET',method)
+            query=parse_qs(urlsplit(path).query)
+            self.assertEqual(['检修 & 资料'],query['q'])
+            start,size=int(query['cursor'][0]),int(query['limit'][0])
+            return dict(items=jobs[start:start+size],next_cursor=start+size if start+size<len(jobs) else None)
+        self.engineering._request.side_effect=request
+        def read(cursor=0,boundary=None):
+            return processing.page(self.engineering,{'document'},'检修 & 资料',cursor,boundary)
+        first=current=read()
+        rows=current['items'].copy()
+        while current['nextCursor'] is not None:
+            current=read(current['nextCursor'],current['nextBoundary'])
+            rows.extend(current['items'])
+        self.assertEqual([row['id'] for row in jobs if row['kind']!='photo'],[row['identifier'] for row in rows])
+        self.assertNotIn(jobs[5]['id'],str(first))
+        jobs.insert(0,{**jobs[0],'id':identifier()})
+        with self.assertRaises(PreviewError) as shifted:
+            read(first['nextCursor'],first['nextBoundary'])
+        self.assertEqual((409,'PROCESSING_TASK_LIST_CHANGED'),(shifted.exception.status,shifted.exception.code))
+        self.assertEqual(jobs[0]['id'],read()['items'][0]['identifier'])
+        self.engineering._request.reset_mock()
+        for cursor,boundary in [(True,None),(6,None),(0,'a'*64),(6,'/other')]:
+            with self.assertRaises(PreviewError):
+                read(cursor,boundary)
+        self.engineering._request.assert_not_called()
+
+    def test_live_detail_limits_source_fields_to_the_authorized_kind_and_pinned_source(self):
+        from apps.api.assistant_processing import detail
+        task_id=identifier()
+        source=dict(title='检修手册',id=task_id,domain='document_generation',kind='document_generation',state='completed',
+                    result_state='pending_review',source_available=True,document_id=identifier(),version_id=identifier(),
+                    updated_at='2026-12-01T14:00:00+00:00',submitted_by='private-actor',
+                    actions={'retry':True},summary={'model':'private-binding'})
+        self.engineering._request.return_value={'item':source}
+        row=detail(self.engineering,{'document'},'document_generation',task_id)
+        self.assertEqual(source['version_id'],row['documentPreview']['contentVersionId'])
+        self.assertEqual(source['updated_at'],row['updatedAt'])
+        self.assertNotIn('private-',str(row))
+        self.assertNotIn('actions',row)
+        source.update(source_available=False,submitted_at='not a date')
+        removed=detail(self.engineering,{'document'},'document_generation',task_id)
+        self.assertNotIn('检修手册',str(removed))
+        self.assertNotIn('documentPreview',removed)
+        self.assertNotIn('submittedAt',removed)
+        source['id']=identifier()
+        with self.assertRaises(PreviewError) as mismatched:
+            detail(self.engineering,{'document'},'document_generation',task_id)
+        self.assertEqual(502,mismatched.exception.status)
+        self.engineering._request.reset_mock()
+        for allowed,kind in [({'document'},'photo'),({'photo'},'photo'),({'document'},'../../sources')]:
+            with self.assertRaises(PreviewError):
+                detail(self.engineering,allowed,kind,task_id)
+        self.engineering._request.assert_not_called()

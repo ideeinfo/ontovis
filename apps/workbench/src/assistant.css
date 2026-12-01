@@ -224,3 +224,11 @@
   .as-fixed-model .ac-model-full>.mp-tree{border-right:0;border-bottom:1px solid var(--borderSubtle)}
   .as-fixed-model .ac-model-full>.mp-properties{border-left:0}
 }
+.as-processing-browser{display:grid;gap:10px;min-width:0}
+.as-processing-browser>button{justify-self:start}
+.as-processing-browser .as-usage-filters label{display:grid;flex:1 1 150px;gap:4px;min-width:0;font-size:11px}
+.as-processing-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:8px 0;border-bottom:1px solid var(--borderSubtle)}
+.as-processing-row>div{flex:1 1 180px;min-width:0}
+.as-processing-row strong,.as-processing-detail strong{display:block;overflow-wrap:anywhere;font-size:13px}
+.as-processing-browser small,.as-processing-browser p,.as-processing-detail dl{margin:2px 0;color:var(--textSecondary);font-size:11px}
+.as-processing-detail dl>div{display:flex;flex-wrap:wrap;gap:8px}.as-processing-detail dd{margin:0}
