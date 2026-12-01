@@ -1,7 +1,7 @@
 """Serve a built workbench with real saved scenes and synthetic project adopters."""
 from contextlib import contextmanager
 from copy import deepcopy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from mimetypes import guess_type
 from threading import Event, Thread
 from unittest.mock import patch
@@ -11,6 +11,7 @@ from uuid import uuid4
 from apps.api.assistant_store import DEFAULT
 from apps.api.authority import PreviewError
 from apps.api.session_http import handler_type
+from apps.api.workbench_server import WorkbenchHTTPServer
 from tests import test_scene_engineering as engineering
 from tests.test_analysis_drafts import snapshot
 from tests.test_equipment_http import EquipmentAuthority
@@ -67,6 +68,13 @@ def configured_site(public, fixture):
     source = fixture.source
     source.projects[PROJECT] = 'Q-24 合成项目'
     equipment = EquipmentAuthority('http://127.0.0.1:1')
+    installed = equipment.engineering
+    for uid, context_id, site in ((engineering.ROOT, engineering.CTX, '北侧泵房'),
+                                  (engineering.OTHER_ROOT, engineering.OTHER_CTX, '南侧泵房')):
+        installed.objects[uid]['displayName'] = '同名循环泵'
+        installed.contexts[context_id]['displayName'] = site
+    installed.objects[engineering.ROOT]['identifiers'] = [
+        dict(scheme='RDS', value='=UNIT+P01', role='primary', status='accepted', scopeType='project', scopeKey=PROJECT)]
     equipment.application.update(name='合成采用配置',specificationName='合成型号 Q24',
         specificationRevisionId=equipment.source_ref['specificationRevisionId'],revision=1)
     equipment.adopted = True
@@ -134,14 +142,14 @@ def configured_site(public, fixture):
     fixture.version = models[-1]
     profile = dict(projectApplicationRef=equipment.source_ref,models=[
         dict(modelVersionId=model['modelVersionId'],mappings=[]) for model in models])
-    fixture.ok('/api/workbench/equipment/configurations/save',dict(configurationId=str(uuid4()),
+    configuration = fixture.ok('/api/workbench/equipment/configurations/save',dict(configurationId=str(uuid4()),
         expectedConfigurationRevision=None,snapshot=profile,clientRequestId=str(uuid4())))
     equipment.adopted = False
     saved = {}
     for number in range(1,6):
         created = fixture.ok(SCENES+'/create',dict(displayName=SCENE,clientRequestId=str(uuid4())))
         value = deepcopy(created['snapshot'])
-        first, second, third = [fixture.item(name) for name in ('合成机位 A01','合成机位 A01','合成机位 A02')]
+        first, second, third = [fixture.item(name) for name in ('合成机位 Q01','合成机位 Q01','合成机位 Q02')]
         second['visible'] = False
         second['placement']['position']['xM'] = 35
         third['placement']['position']['xM'] = 70
@@ -218,7 +226,7 @@ def configured_site(public, fixture):
     fixture.ok(ASSISTANT+'/publish',dict(requestId=str(uuid4()),expectedRevision=0,
         expectedAccessRevision=policy['accessRevision'],expectedServiceRevision='a'*64,policy={**DEFAULT,'enabled':True}))
 
-    server = ThreadingHTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler)
+    server = WorkbenchHTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler)
     with patch('apps.api.assistant_task_api.call_source',side_effect=model_reply), server:
         origin = f'http://127.0.0.1:{server.server_port}'
         base = handler_type(fixture.sessions,origin,development=True)
@@ -261,7 +269,10 @@ def configured_site(public, fixture):
             facts = dict(origin=origin,title=TITLE,projectCode=PROJECT,analysisId=analysis['analysisSessionId'],sceneName=SCENE,
                 sceneId=target['sceneId'],sceneRevision=target['sceneRevision'],instanceId=instance['sceneModelInstanceId'],
                 instanceName=instance['displayName'],versionId=fixture.version['modelVersionId'],
-                info={key:info[key] for key in ('modelAssetId','modelVersionId','displayName','sha256')})
+                info={key:info[key] for key in ('modelAssetId','modelVersionId','displayName','sha256')},
+                deviceConfiguration=dict(configurationId=configuration['configurationId'],
+                    configurationRevision=configuration['configurationRevision'], entityUid=engineering.ROOT,
+                    entityRevision=installed.objects[engineering.ROOT]['entityRevision'], otherUid=engineering.OTHER_ROOT))
             yield facts, advance, revoked, model_calls, verify_saved, verify_info
         finally:
             server.shutdown()

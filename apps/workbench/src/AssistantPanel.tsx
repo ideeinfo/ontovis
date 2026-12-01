@@ -121,7 +121,8 @@ export function AssistantPanel({api,cards,receipt,en,canAddNote,onFocus,onAddNot
  const selection=()=>({analysisSessionId:receipt!.analysisSessionId,expectedAnalysisRevision:receipt!.analysisRevision,evidenceRefIds:selected});
  async function start(){if((!receipt&&!snapshot)||!view||sendBlocker||composing.current||submitting.current===context)return;
   autoScroll.current=true;const key=context,requestId=crypto.randomUUID(),fixed=scope.current!;submitting.current=key;
-  historyGeneration.current++;setTurns(previous=>mergeConversationTurns(previous,run));setBusy(true);setError(null);setPending(requestId);setSummaries(null);setShowPrompts(false);setCardPickerOpen(false);
+  historyGeneration.current++;setLoadingHistory(false);
+  setTurns(previous=>mergeConversationTurns(previous,run));setBusy(true);setError(null);setPending(requestId);setSummaries(null);setShowPrompts(false);setCardPickerOpen(false);
   try{const value=await api.request<AssistantRun>(ASSISTANT_ROOT+(snapshot?'/task-start':'/start'),{...(snapshot?{protocol:TASK_PROTOCOL,mode,...(!queryOnly&&historyJson?{historyJson}:{}),
    focusCardIds:focusCardIds.filter(id=>cards.some(card=>card.id===id)),
    ...(receipt&&selected.length&&selectionEditedIn===context?{preferSelectedEvidence:true}:{}),

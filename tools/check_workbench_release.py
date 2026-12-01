@@ -75,6 +75,9 @@ def assistant_model_usage(browser, dist):
             browser.open(role)
             info[mode] = browser.run(role,info_script,facts,mode)
         verify_info(info['edit']['savedRevision'])
+        device = browser.run('models',(SCRIPTS/'assistant_device_configuration.js').read_text(),facts)
+        verify(device and device['sameNameDevices']==2 and device['exactDeviceAndRevision'],
+               'Same-name equipment labels or fixed configuration handoff did not match')
         processing_script = (SCRIPTS/'assistant_processing.js').read_text()
         before = len(model_calls)
         asked = browser.run('models',processing_script,facts,'ask')
@@ -95,7 +98,7 @@ def assistant_model_usage(browser, dist):
         verify(merge['sourcePair'] and merge['currentDesignation'] and merge['returnedFocus'] and merge['revokedStatus']==403,
                'Saved scene merge review or source access recheck did not match')
         return {**details,**changed,**denied,**edited,'modelCallsDuringBrowsing':0,'modelInfo':info,'processingQueue':queue,
-                'sceneMergeReview':merge}
+                'sceneMergeReview':merge,'deviceConfiguration':device}
 
 
 def analysis_save_recovery(browser, dist):

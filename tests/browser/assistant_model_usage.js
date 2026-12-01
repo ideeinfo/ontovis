@@ -16,7 +16,7 @@ async (page, facts, phase) => {
   const modal = page.getByRole('dialog',{name:facts.sceneName,exact:true});
   const selectSecond = async () => {
     const search = modal.getByRole('searchbox',{name:'搜索模型实例'});
-    await search.fill('A01 '+facts.instanceId.slice(0,8));
+    await search.fill('Q01 '+facts.instanceId.slice(0,8));
     await modal.getByText('1 个匹配实例',{exact:true}).waitFor();
     await search.press('Enter');
     check(await modal.getByLabel('选择模型实例').inputValue()===facts.instanceId,'Selected another same-name instance');
@@ -97,15 +97,15 @@ async (page, facts, phase) => {
     await modal.getByText('历史版本',{exact:true}).waitFor();
     const search = modal.getByRole('searchbox',{name:'搜索模型实例'});
     const select = modal.getByLabel('选择模型实例');
-    await search.fill('A99');
+    await search.fill('Q99');
     await modal.getByText('没有匹配的实例',{exact:true}).waitFor();
     check(await button('定位实例',modal).isDisabled(),'An empty search can still locate a stale selection');
-    await search.fill('Ａ０１');
+    await search.fill('Ｑ０１');
     await modal.getByText('2 个匹配实例',{exact:true}).waitFor();
     const sameNames = await select.locator('option').allTextContents();
     check(sameNames.length===3 && sameNames[1]!==sameNames[2] && sameNames[2].includes(facts.instanceId.slice(0,8)),
       'Identical instance names are ambiguous');
-    await search.fill('A01 '+facts.instanceId.slice(0,8));
+    await search.fill('Q01 '+facts.instanceId.slice(0,8));
     await modal.getByText('1 个匹配实例',{exact:true}).waitFor();
     await search.press('Enter');
     check(await select.inputValue()===facts.instanceId,'Keyboard selection did not choose the fixed instance');

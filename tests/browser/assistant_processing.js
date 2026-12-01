@@ -66,6 +66,10 @@ async (page, facts, phase) => {
   await modal.press('Escape');
   await modal.waitFor({state:'hidden'});
   await open.and(page.locator(':focus')).waitFor({timeout:5000});
+  const prompt=assistant.getByRole('textbox',{name:'向分析助手提问',exact:true});
+  await prompt.fill('继续查看当前设备的资料');
+  check(await button('发送',assistant).isEnabled(),'A completed follow-up left the next question locked');
+  await prompt.clear();
   await read(open,'processingTasks');
-  return {pageTwo:true,currentStatus:updated.state,reviewStatus:updated.resultState,exactNativeTarget:true,restrictedLinkHidden:true,search:true,focusRestored:true};
+  return {pageTwo:true,currentStatus:updated.state,reviewStatus:updated.resultState,exactNativeTarget:true,restrictedLinkHidden:true,search:true,focusRestored:true,followUpEnabled:true};
 }
