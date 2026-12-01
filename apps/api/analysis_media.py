@@ -39,11 +39,14 @@ def photo_preview(reader, descriptor):
         value=FixedDocuments(reader.reader).content({key:descriptor[key] for key in ('documentId','contentVersionId','sourceSha256')}|{'representation':'preview'})
         reader.authorize();return value
     # Revalidate the actual association before accessing shared, content-keyed bytes.
-    reader.read('photo', descriptor)
+    photo = reader.display_photo(descriptor)
     key = ('photo-4096-jpeg-82', descriptor['expectedDisplayRevision'])
     def generate():
-        return photo_image(reader.content('photo', descriptor))
-    return derived(key, generate)
+        current = {**descriptor, 'expectedSourceRevision': photo['sourceRevision']}
+        return photo_image(reader.photos.content(current))
+    value = derived(key, generate)
+    reader.authorize()
+    return value
 
 
 def photo_image(source):
@@ -51,8 +54,13 @@ def photo_image(source):
     try:
         with Image.open(BytesIO(source['content'])) as image:
             if image.width * image.height > PHOTO_PIXEL_LIMIT:raise PreviewError(413,'CONTENT_SIZE_LIMIT')
-            output=BytesIO();display=ImageOps.exif_transpose(image).convert('RGB')
-            display.thumbnail((4096,4096),Image.Resampling.LANCZOS)
+            # Thumbnail in the encoded orientation so JPEG's decoder can downsample before allocating RGB pixels.
+            display = image if image.mode in ('RGB', 'L') else image.convert('RGB')
+            display.thumbnail((4096,4096),Image.Resampling.LANCZOS, reducing_gap=1.0 if image.format == 'JPEG' else 2.0)
+            display = ImageOps.exif_transpose(display)
+            if display.mode != 'RGB':
+                display = display.convert('RGB')
+            output=BytesIO()
             display.save(output,'JPEG',quality=82,optimize=True,progressive=True)
             return output.getvalue(),'image/jpeg'
     except (OSError,ValueError):raise PreviewError(502,'SOURCE_UNAVAILABLE') from None

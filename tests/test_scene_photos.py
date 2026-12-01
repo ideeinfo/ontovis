@@ -108,9 +108,23 @@ class ScenePhotoTests(unittest.TestCase):
             first=self.reader.content(body|{'representation':'preview'})
             second=self.reader.content(body|{'representation':'preview'})
             self.assertEqual(first,second);self.assertEqual(first['mediaType'],'image/jpeg')
-            self.assertEqual(sum(path.endswith('/photos/content') for _,path,_ in self.authority.calls),1)
+            self.assertEqual([path.rsplit('/',2)[-2:] for _,path,_ in self.authority.calls],
+                             [['photos','resolve'],['photos','content'],['photos','resolve']])
             self.authority.allowed=False
             with self.assertRaises(PreviewError):self.reader.content(body|{'representation':'preview'})
+
+    def test_photo_card_reopens_with_exact_object_and_fixed_association_only(self):
+        from apps.api.analysis_source_reader import AnalysisSourceReader
+        source=AnalysisSourceReader(self.reader.reader,None,None,self.authority.guard,'owner')
+        body=self.content_body()
+        for _ in range(2):
+            self.authority.calls.clear()
+            value=source.read('photo',body)
+            self.assertEqual(value['item']['entityUid'],body['entityUid'])
+            self.assertEqual([path.rsplit('/',2)[-2:] for _,path,_ in self.authority.calls],
+                             [['objects','resolve'],['photos','resolve']])
+        self.authority.contexts[engineering.CTX]['hierarchyRevision']='changed'
+        self.error('ENGINEERING_CHANGED',source.read,'photo',body)
 
     def test_metadata_keeps_fixed_version_region_and_separate_source_digest(self):
         row = self.reader.resolve(self.body())['items'][0]

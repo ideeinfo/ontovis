@@ -435,7 +435,8 @@ class PhotoPreviewTests(TestCase):
         from PIL import Image
         out=BytesIO();Image.new('RGB',(800,5000),'#689a82').save(out,'JPEG')
         self.raw=out.getvalue();self.before=hashlib.sha256(self.raw).hexdigest()
-        self.reader=SimpleNamespace(read=Mock(),content=Mock(return_value={'content':self.raw}))
+        self.reader=SimpleNamespace(display_photo=Mock(return_value={'sourceRevision':'current'}),
+            authorize=Mock(),photos=SimpleNamespace(content=Mock(return_value={'content':self.raw})))
         self.descriptor={'expectedDisplayRevision':self.before}
         analysis_media._cache.clear()
 
@@ -445,16 +446,30 @@ class PhotoPreviewTests(TestCase):
         image=Image.open(BytesIO(first['content']));self.assertLessEqual(max(image.size),4096)
         self.assertLess(abs(image.width/image.height-800/5000),1/4096)
         self.assertEqual(first,analysis_media.photo_preview(self.reader,self.descriptor))
-        self.assertEqual(self.reader.content.call_count,1);self.assertEqual(self.reader.read.call_count,2)
+        self.reader.photos.content.assert_called_once_with(self.descriptor | {'expectedSourceRevision':'current'})
+        self.assertEqual(self.reader.display_photo.call_count,2)
         self.assertEqual(hashlib.sha256(self.raw).hexdigest(),self.before)
 
     def test_cached_preview_still_obeys_revocation(self):
         analysis_media.photo_preview(self.reader,self.descriptor)
-        self.reader.read.side_effect=PreviewError(403,'FORBIDDEN')
+        self.reader.display_photo.side_effect=PreviewError(403,'FORBIDDEN')
         with self.assertRaises(PreviewError):analysis_media.photo_preview(self.reader,self.descriptor)
-        self.assertEqual(self.reader.content.call_count,1)
+        self.assertEqual(self.reader.photos.content.call_count,1)
 
     def test_invalid_or_oversized_input_has_no_partial_cache_entry(self):
-        self.reader.content.return_value={'content':b'not an image'}
+        self.reader.photos.content.return_value={'content':b'not an image'}
         with self.assertRaises(PreviewError):analysis_media.photo_preview(self.reader,self.descriptor)
         self.assertEqual(len(analysis_media._cache),0)
+
+    def test_fast_preview_keeps_exif_orientation_and_odd_sized_label_positions(self):
+        from PIL import Image, ImageDraw
+        photo=Image.new('RGB',(1011,6013),'white')
+        ImageDraw.Draw(photo).rectangle((0,0,505,3006), fill='red')
+        exif=Image.Exif();exif[274]=6
+        raw=BytesIO();photo.save(raw,'JPEG',exif=exif)
+        preview,_=analysis_media.photo_image({'content':raw.getvalue()})
+        with Image.open(BytesIO(preview)) as rendered:
+            self.assertEqual(rendered.size,(4096,689))
+            self.assertGreater(rendered.getpixel((3072,172))[0]-rendered.getpixel((3072,172))[1],200)
+            self.assertTrue(all(channel>240 for channel in rendered.getpixel((1024,172))))
+            self.assertNotIn(274,rendered.getexif())

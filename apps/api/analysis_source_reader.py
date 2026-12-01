@@ -55,6 +55,14 @@ class AnalysisSourceReader:
             and photo['selector']['displayRevision'] == descriptor['expectedDisplayRevision'], 'SOURCE_CHANGED', 409)
         return photo
 
+    def display_photo(self, descriptor):
+        validate_descriptor('photo', descriptor)
+        self.authorize()
+        photo = self._fixed_photo(descriptor)
+        draft.require(self.allow_retained_photo_image or photo['sourceRevision'] == descriptor['expectedSourceRevision'],
+                      'SOURCE_CHANGED', 409)
+        return photo
+
     def resolve(self, kind, selector):
         self.authorize()
         if kind == 'object':
@@ -148,13 +156,13 @@ class AnalysisSourceReader:
             draft.require(value is not None, 'ANALYSIS_SOURCE_UNAVAILABLE', 404)
             draft.require(value['sourceRevision'] == descriptor['expectedSourceRevision'] and value['contentSha256'] == descriptor['expectedContentSha256'], 'SOURCE_CHANGED', 409)
         elif kind == 'photo':
-            photo = self._fixed_photo(descriptor)
+            item = self.reader.current_object(descriptor['entityUid'], descriptor['expectedEntityRevision'])
+            draft.require(item['installationContextId'] == descriptor['installationContextId'], 'NOT_FOUND_OR_FORBIDDEN', 403)
+            # The photo source checks this object's revision, installation and hierarchy together.
+            photo = self.display_photo(descriptor)
             location_changed = photo['sourceRevision'] != descriptor['expectedSourceRevision']
-            draft.require(not location_changed or self.allow_retained_photo_image, 'SOURCE_CHANGED', 409)
-            obj = self.reader.detail(descriptor['installationContextId'], descriptor['entityUid'],
-                descriptor['expectedHierarchyRevision'], expected_entity_revision=descriptor['expectedEntityRevision'])
-            value = {**photo, 'item': {key: obj['item'][key] for key in
-                ('entityUid', 'entityRevision', 'displayName', 'objectKind', 'classification', 'identifiers') if key in obj['item']}}
+            value = {**photo, 'item': {key: item[key] for key in
+                ('entityUid', 'entityRevision', 'displayName', 'objectKind', 'classification', 'identifiers') if key in item}}
             if location_changed:
                 # Viewing can use the current annotation on the same fixed image.
                 # It remains separate from the saved relationship.

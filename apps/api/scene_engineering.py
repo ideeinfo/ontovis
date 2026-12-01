@@ -240,13 +240,17 @@ class SceneEngineeringReader:
         _require(self._context(context['installationContextId']) == context, 'ENGINEERING_CHANGED', 409)
         self.authorize()
 
-    def _read(self, uid, expected_entity_revision=None, context_id=None, expected_hierarchy_revision=None, *, explicit=False):
+    def current_object(self, uid, expected_entity_revision=None):
         _require(isinstance(uid, str) and 0 < len(uid) <= 512 and uid.strip()
                  and all(ord(character) >= 32 for character in uid), 'INVALID_REQUEST', 422)
         if expected_entity_revision is not None: _argument(expected_entity_revision, 200)
         item = self._resolve([uid])[uid]
         if expected_entity_revision is not None:
             _require(item['entityRevision'] == expected_entity_revision, 'ENGINEERING_CHANGED', 409)
+        return item
+
+    def _read(self, uid, expected_entity_revision=None, context_id=None, expected_hierarchy_revision=None, *, explicit=False):
+        item = self.current_object(uid, expected_entity_revision)
         actual = item['installationContextId']
         if explicit:
             _require(actual == context_id, 'NOT_FOUND_OR_FORBIDDEN', 403)
