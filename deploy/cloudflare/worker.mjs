@@ -16,6 +16,31 @@ function unavailable() {
   return serve(Response.json({ status: 'unavailable', code: 'WORKBENCH_UNAVAILABLE' }, { status: 503 }));
 }
 
+async function videoRange(request, response) {
+  if (response.status !== 200) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Accept-Ranges', 'bytes');
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.get('Range') || '');
+  const validator = request.headers.get('If-Range');
+  const matches = !validator || (validator.startsWith('"') && validator === headers.get('ETag'))
+    || Date.parse(validator) === Date.parse(headers.get('Last-Modified'));
+  if (request.method !== 'GET' || !range || !(range[1] || range[2]) || !matches) {
+    return new Response(response.body, { headers });
+  }
+  // The build bounds public login videos at 12 MiB. Private project media bypass this path.
+  const video = await response.blob();
+  const start = range[1] ? Number(range[1]) : Math.max(0, video.size - Number(range[2]));
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), video.size - 1) : video.size - 1;
+  if (start > end || start >= video.size) {
+    headers.set('Content-Range', `bytes */${video.size}`);
+    headers.set('Content-Length', '0');
+    return new Response(null, { status: 416, headers });
+  }
+  headers.set('Content-Range', `bytes ${start}-${end}/${video.size}`);
+  headers.set('Content-Length', String(end - start + 1));
+  return new Response(video.slice(start, end + 1), { status: 206, headers });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -47,7 +72,8 @@ export default {
       return serve(new Response(null, { status: 404 }));
     }
     const file = pathname === '/' ? new Request(new URL('/index.html', request.url), request) : request;
-    const response = await env.ASSETS.fetch(file);
+    let response = await env.ASSETS.fetch(file);
+    if (loginMedia.test(pathname) && pathname.endsWith('.mp4')) response = await videoRange(request, response);
     return serve(response, immutable && [200, 206, 304].includes(response.status) ? 'public, max-age=31536000, immutable' : 'no-store');
   },
 };
