@@ -52,8 +52,7 @@ def assistant_model_usage(browser, dist):
     from tests.assistant_model_usage_fixture import browser_site
 
     script = (SCRIPTS/'assistant_model_usage.js').read_text()
-    with browser_site(dist) as (facts,advance,revoked,model_calls,verify_saved,verify_info):
-        browser.open('models')
+    with browser_site(dist) as (facts,advance,revoked,model_calls,verify_saved,verify_info), browser.session('models'):
         details = browser.run('models',script,facts,'browse')
         verify(details and details['laterScene'], 'Missing model catalogue pagination receipt')
         facts['newRevision'] = advance()
@@ -72,8 +71,8 @@ def assistant_model_usage(browser, dist):
         info = {}
         for mode in ('readonly','stale','project-denied','edit'):
             role = 'model-info-'+mode
-            browser.open(role)
-            info[mode] = browser.run(role,info_script,facts,mode)
+            with browser.session(role):
+                info[mode] = browser.run(role,info_script,facts,mode)
         verify_info(info['edit']['savedRevision'])
         device = browser.run('models',(SCRIPTS/'assistant_device_configuration.js').read_text(),facts)
         verify(device and device['sameNameDevices']==2 and device['exactDeviceAndRevision'],
@@ -97,8 +96,8 @@ def assistant_model_usage(browser, dist):
         queue['modelCallsDuringBrowsing'] = len(model_calls)-after_answer
         verify(queue['pageTwo'] and queue['revokedStatus']==403 and queue['modelCallsDuringBrowsing']==0,
                'Processing queue pagination, permissions, or model usage did not match')
-        browser.open('scene-merge')
-        merge = browser.run('scene-merge',(SCRIPTS/'scene_merged_bindings.js').read_text(),facts,'review')
+        with browser.session('scene-merge'):
+            merge = browser.run('scene-merge',(SCRIPTS/'scene_merged_bindings.js').read_text(),facts,'review')
         verify(merge['sourcePair'] and merge['currentDesignation'] and merge['returnedFocus'] and merge['revokedStatus']==403,
                'Saved scene merge review or source access recheck did not match')
         return {**details,**changed,**denied,**edited,'modelCallsDuringBrowsing':0,'modelInfo':info,'processingQueue':queue,
@@ -109,9 +108,7 @@ def analysis_save_recovery(browser, dist):
     from tests.analysis_save_recovery_fixture import browser_site
 
     script = (SCRIPTS/'analysis_save_recovery.js').read_text()
-    with browser_site(dist) as (facts,hold_slots,detail,advance,revisions):
-        browser.open('analysis-save')
-
+    with browser_site(dist) as (facts,hold_slots,detail,advance,revisions), browser.session('analysis-save'):
         def run(phase):
             result = browser.run('analysis-save',script,facts,phase)
             verify(type(result) is dict, f'Missing analysis save receipt for {phase}')
@@ -151,17 +148,16 @@ def fixed_evidence_access(browser, dist):
     for modes in phases:
         with browser_site(dist) as (facts,restore,verify_snapshot):
             for mode in modes:
-                browser.open(mode)
                 try:
-                    result = browser.run(mode,script,facts,mode)
+                    with browser.session(mode):
+                        result = browser.run(mode,script,facts,mode)
                     verify(type(result) is dict, f'Missing fixed evidence access receipt for {mode}')
                     results[mode] = result
                 finally:
                     restore()
             verify_snapshot()
-    with browser_site(dist) as (facts, _, _):
-        mode = 'workbench-defaults-and-group'
-        browser.open(mode)
+    mode = 'workbench-defaults-and-group'
+    with browser_site(dist) as (facts, _, _), browser.session(mode):
         result = browser.run(mode, script, facts, mode)
         verify(type(result) is dict and result.get('savedRevision') == 3, 'Missing saved card group receipt')
         results[mode] = result
@@ -173,8 +169,7 @@ def imagery_recovery(browser, dist):
 
     script = (SCRIPTS/'imagery_recovery.js').read_text()
     role = 'imagery-recovery'
-    browser.open(role)
-    with imagery_workspace() as (root, facts):
+    with imagery_workspace() as (root, facts), browser.session(role):
         with imagery_browser_site(dist, root) as (origin, first_pid):
             facts['origin'] = origin
             disconnected = browser.run(role, script, facts, 'disconnect')
@@ -197,9 +192,8 @@ def cockpit_navigation(browser, dist):
     script=(SCRIPTS/'cockpit_navigation.js').read_text()
     results={}
     for mode in ('directory','history','resources'):
-        with browser_site(dist,with_equipment=mode=='resources') as facts:
-            role='cockpit-'+mode
-            browser.open(role)
+        role='cockpit-'+mode
+        with browser_site(dist,with_equipment=mode=='resources') as facts, browser.session(role):
             results[mode]=browser.run(role,script,facts,mode)
             verify(type(results[mode]) is dict,'Missing cockpit '+mode+' receipt')
     return results

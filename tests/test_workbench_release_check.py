@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
 
+from tools.check_workbench_13002 import BrowserCheck
 from tools.check_workbench_release import (RECEIPT, SOURCE_RELEASE_ENV, SOURCE_SERVICES, build_identity,
     candidate, load_evidence_case, promote, record)
 
@@ -28,6 +29,34 @@ class WorkbenchBrowserReleaseTests(unittest.TestCase):
 
     def promote(self):
         return promote(self.dist,self.release,self.output,self.command,self.source_command)
+
+    def test_independent_browser_closes_on_failure_while_the_conversation_stays_open(self):
+        browser = BrowserCheck('unused', self.output, 'chrome')
+        with patch.object(browser, 'call') as cli:
+            with browser.session('models'):
+                with self.assertRaisesRegex(ValueError, 'failed check'):
+                    with browser.session('model-info'):
+                        self.assertEqual(browser.sessions, {'models', 'model-info'})
+                        raise ValueError('failed check')
+                self.assertEqual(browser.sessions, {'models'})
+            browser.close()
+        self.assertEqual([call.args[:2] for call in cli.call_args_list],
+                         [('models','open'), ('model-info','open'), ('model-info','close'), ('models','close')])
+
+    def test_cleanup_closes_other_browsers_and_can_retry_a_failed_close(self):
+        browser = BrowserCheck('unused', self.output, 'chrome')
+        browser.sessions.update(('manager', 'viewer'))
+        def close(role, *args, **kwargs):
+            if role == 'manager':
+                raise RuntimeError('close failed')
+        with patch.object(browser, 'call', side_effect=close):
+            with self.assertRaisesRegex(RuntimeError, 'close failed'):
+                browser.close()
+        self.assertEqual(browser.sessions, {'manager'})
+        with patch.object(browser, 'call') as retry:
+            browser.close()
+        retry.assert_called_once_with('manager','close',timeout=20)
+        self.assertFalse(browser.sessions)
 
     def inventory(self, release):
         return {service:dict(health='healthy',release=release) for service in SOURCE_SERVICES}

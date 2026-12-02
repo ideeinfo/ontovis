@@ -49,6 +49,14 @@ class BrowserCheck:
         self.call(role, 'open', 'about:blank', '--browser='+self.browser)
         self.sessions.add(role)
 
+    @contextmanager
+    def session(self, role):
+        self.open(role)
+        try:
+            yield
+        finally:
+            self.close_role(role)
+
     def run(self, role, script, *args):
         arguments = ''.join(','+json.dumps(value,ensure_ascii=False) for value in args)
         result = self.call(role, 'run-code', f'async page=>({script})(page{arguments})', timeout=180)
@@ -56,9 +64,19 @@ class BrowserCheck:
             return json.loads(result.split('### Result\n',1)[1].split('\n###',1)[0])
         return None
 
+    def close_role(self, role):
+        self.call(role, 'close', timeout=20)
+        self.sessions.remove(role)
+
     def close(self):
-        for role in self.sessions:
-            self.call(role, 'close', timeout=20)
+        failures = []
+        for role in tuple(self.sessions):
+            try:
+                self.close_role(role)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                failures.append(error)
+        if failures:
+            raise failures[0]
 
 
 def isolated(browser, dist):
