@@ -15,7 +15,8 @@ export interface BinaryDescriptor {
 }
 type UploadKind = 'legacyModel' | 'projectModel' | 'terrain' | 'imagery' | 'imageryChunk' | 'sceneThumbnail' | 'workOrderPart';
 const MIB = 1024 * 1024;
-const PHOTO_MEDIA_URL = 'https://vis-media.ontobase.ai/v1/fixed-photo';
+const PHOTO_MEDIA_URL = import.meta.env?.VITE_ONTOVIS_PHOTO_TRANSPORT === 'same-origin'
+  ? undefined : 'https://vis-media.ontobase.ai/v1/fixed-photo';
 const PHOTO_HEADER = 'X-Vis-Photo-Read';
 const PHOTO_ROUTES = new Set([
   '/api/workbench/analysis-sessions/evidence/content',
@@ -226,7 +227,7 @@ export class WorkbenchApi {
     const scoped=path.startsWith('/api/workbench/')&&!path.startsWith('/api/workbench/projects')&&!sharedModels;
     const originalPhoto = body && 'representation' in body && body.representation === 'full_resolution'
       && (image === 'source' || typeof image === 'object' && image.fixedPhoto === true);
-    const photoDelivery = !!originalPhoto && PHOTO_ROUTES.has(path);
+    const photoDelivery = !!PHOTO_MEDIA_URL && !!originalPhoto && PHOTO_ROUTES.has(path);
     const photoBatch = path === '/api/workbench/analysis-sessions/evidence/batch';
     const avif = originalPhoto || photoBatch ? await browserCanDecodeAvif() : false;
     const photoAvif = !!originalPhoto && avif;
@@ -269,7 +270,7 @@ export class WorkbenchApi {
     const primary = (offer: boolean) => this.transport(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin',
       cache: 'no-store', signal, headers: offer ? {...headers, [PHOTO_HEADER]: photoFormat} : headers, body: upload?.file || json});
     const redeem = async (ticket: unknown) => {
-      if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) return;
+      if (!PHOTO_MEDIA_URL || typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) return;
       let media: Response;
       try {
         media = await this.transport(PHOTO_MEDIA_URL, {method: 'POST', credentials: 'omit', redirect: 'error',
@@ -298,7 +299,7 @@ export class WorkbenchApi {
     if (!response || response === 'expired') {
       const offerPhoto = photoDelivery && (!photoTicket || response === 'expired');
       guard();
-      response = await primary(photoBatch || offerPhoto);
+      response = await primary(!!PHOTO_MEDIA_URL && (photoBatch || offerPhoto));
       guard();
       if (offerPhoto && response.ok && response.headers.get('Content-Type')?.startsWith('application/json')) {
         const offer = await response.json();

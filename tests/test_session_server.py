@@ -6,6 +6,7 @@ from threading import Event, Thread
 import unittest
 
 from apps.api.session_server import COOKIE, IDLE_SECONDS, MAX_SECONDS, Sessions, handler_type
+from apps.api.authority import Authority, NoRedirect
 from tests.test_installation_preview import FixtureAuthority, manifest, CHILD, CT, CN1, CN
 from tools.installation_preview import PreviewError
 
@@ -41,6 +42,16 @@ class Account(FixtureAuthority):
 
 
 class SessionTests(unittest.TestCase):
+    def test_deployment_source_is_local_or_the_exact_production_authority(self):
+        for url in ('http://127.0.0.1:18001', 'https://demo.ontobase.ai'):
+            source = Authority(url)
+            self.assertEqual(source.base_url, url)
+            self.assertTrue(any(isinstance(handler, NoRedirect) for handler in source.opener.handlers))
+        for url in ('http://demo.ontobase.ai', 'https://test.ontobase.ai', 'https://demo.ontobase.ai:8443',
+                    'https://demo.ontobase.ai/api', 'https://other.invalid', 'https://account@demo.ontobase.ai'):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                Authority(url)
+
     def setUp(self):
         self.now = 1000
         self.accounts = []

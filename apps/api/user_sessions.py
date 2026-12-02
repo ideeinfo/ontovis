@@ -25,7 +25,7 @@ class Session:
 
 class UserSessions:
     def __init__(self, base_url: str, project_code: str, *, clock=time.monotonic, factory=Authority):
-        Authority(base_url)  # Validate the deployment-fixed loopback source.
+        Authority(base_url)  # Validate the deployment-fixed source.
         self.base_url, self.project_code = base_url, project_code
         self.clock, self.factory = clock, factory
         self.lock = RLock()

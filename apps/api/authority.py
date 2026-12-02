@@ -1,4 +1,4 @@
-"""Bounded loopback transport for ONTOVis user-authorized engineering reads."""
+"""Bounded transport to the deployment's fixed OntoBase authority."""
 from __future__ import annotations
 import json
 import hashlib
@@ -21,12 +21,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class Authority:
     def __init__(self, base_url: str):
         parsed = urllib.parse.urlsplit(base_url)
-        if parsed.scheme != 'http' or parsed.hostname != '127.0.0.1' or not parsed.port or parsed.path or parsed.query or parsed.fragment or parsed.username:
-            raise ValueError('The source must be the loopback SSH tunnel')
+        loopback = (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1' and parsed.port
+                    and parsed.username is None and not (parsed.path or parsed.query or parsed.fragment))
+        if not loopback and base_url != 'https://demo.ontobase.ai':
+            raise ValueError('Expected the local OntoBase tunnel or the fixed production HTTPS origin')
         self.base_url = base_url
         self.token: str | None = None
         self.username: str | None = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self.opener.addheaders = [('User-Agent', 'ONTOVis-Workbench/1.0')]
 
     def request(self, method: str, path: str, body: dict | None = None) -> dict:
         headers = {'Accept': 'application/json'}
