@@ -13,7 +13,7 @@
 
 Cloudflare 的 `testvis` 记录为代理 CNAME，目标是现有 153 Tunnel。独立的 `testvis` ingress 转到回环端口 18082，保留其他应用规则。OpenWrt 向办公网返回 192.168.2.153。Nginx 以独立证书提供该主机的 HTTPS，Certbot 续期后先检查配置再重载。会话服务显式使用 `--origin https://testvis.ontobase.ai`。测试侧的私有照片传输继续使用原有服务。[Nginx 配置](../../deploy/nginx-workbench.conf) · [测试站运行维护](153项目登记PG运行维护.md)
 
-以下命令从公网和办公网分别核对版本。两个入口的前后台提交号应一致。匿名读取项目数据应返回 401，跨源写请求应返回 403。登录后的资料验收使用当前项目的实际授权账号。
+以下命令分别核对公网和办公网。对照发布清单检查两条路径返回的 `frontendRelease`、`backendRelease` 和 `sourceRelease`。单独发布前端时，`backendRelease` 应对应继续运行的后台版本。匿名读取项目数据应返回 401，跨源写请求应返回 403。登录后的资料验收使用当前项目的实际授权账号。
 
 ```sh
 curl -fsS https://testvis.ontobase.ai/health
