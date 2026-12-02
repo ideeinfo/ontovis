@@ -45,7 +45,7 @@ async (page, facts, phase) => {
   const address=new URL(await native.getAttribute('href'));
   const [tab,args]=address.hash.split('?');
   const target=new URLSearchParams(args);
-  check(address.origin==='https://demo.ontobase.ai'&&tab==='#/runs'&&target.size===3&&
+  check(address.origin===new URL(facts.processingWebOrigin).origin&&tab==='#/runs'&&target.size===3&&
     target.get('project')===facts.projectCode&&target.get('domain')===updated.processingKind&&target.get('task')===updated.identifier,
     'Native link did not select the authorized project and exact task');
   check(await native.getAttribute('target')==='_blank'&&(await native.getAttribute('rel')).includes('noreferrer'),'Native task should open separately');
@@ -71,5 +71,5 @@ async (page, facts, phase) => {
   check(await button('发送',assistant).isEnabled(),'A completed follow-up left the next question locked');
   await prompt.clear();
   await read(open,'processingTasks');
-  return {pageTwo:true,currentStatus:updated.state,reviewStatus:updated.resultState,exactNativeTarget:true,restrictedLinkHidden:true,search:true,focusRestored:true,followUpEnabled:true};
+  return {pageTwo:true,currentStatus:updated.state,reviewStatus:updated.resultState,exactNativeTarget:true,nativeOrigin:address.origin,restrictedLinkHidden:true,search:true,focusRestored:true,followUpEnabled:true};
 }

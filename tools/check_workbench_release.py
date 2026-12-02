@@ -79,6 +79,10 @@ def assistant_model_usage(browser, dist):
         verify(device and device['sameNameDevices']==2 and device['exactDeviceAndRevision'],
                'Same-name equipment labels or fixed configuration handoff did not match')
         processing_script = (SCRIPTS/'assistant_processing.js').read_text()
+        source_web = urlsplit(os.environ.get('VITE_ONTOBASE_WEB_ORIGIN') or 'https://demo.ontobase.ai')
+        verify(source_web.scheme in ('https','http') and source_web.hostname
+               and source_web.username is None and source_web.password is None, 'Invalid expected OntoBase web origin')
+        facts['processingWebOrigin'] = f'{source_web.scheme}://{source_web.netloc}'
         before = len(model_calls)
         asked = browser.run('models',processing_script,facts,'ask')
         verify(asked['ready'] and model_calls[before:]==['plan','answer'],
