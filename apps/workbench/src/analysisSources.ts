@@ -82,6 +82,8 @@ type PendingDetail={
   photoPreview:boolean;
   listeners:{resolve:(value:EvidenceDetail)=>void;reject:(error:unknown)=>void}[];
 };
+const FILE_TRANSFER_SLOTS=2;
+const DETAIL_BATCH_SIZE=12;
 
 export class AnalysisSources{
   private pending=new Map<string,PendingDetail>();
@@ -130,7 +132,7 @@ export class AnalysisSources{
   private async fileSlot(transfer:FileTransfer){
     const signal=transfer.abort.signal;
     if(this.disposed||signal.aborted)throw new DOMException('Closed','AbortError');
-    if(this.fileCount<2){this.fileCount++;return;}
+    if(this.fileCount<FILE_TRANSFER_SLOTS){this.fileCount++;return;}
     await new Promise<void>((resolve,reject)=>{
       const queued={transfer,start:()=>{
         signal.removeEventListener('abort',cancel);
@@ -162,12 +164,21 @@ export class AnalysisSources{
   private flush(){
     this.scheduled=false;
     const entries=[...this.pending];this.pending.clear();
-    // A slow document in the same HTTP response would also hold the photo's read permission.
     const photos=entries.filter(([,entry])=>entry.photoPreview);
     const others=entries.filter(([,entry])=>!entry.photoPreview);
-    for(let start=0;start<Math.max(photos.length,others.length);start+=12){
-      if(start<photos.length)void this.fetchDetails(photos.slice(start,start+12));
-      if(start<others.length)void this.fetchDetails(others.slice(start,start+12));
+    // The first transfers can start as soon as their own photo is authorized.
+    // Batch the remaining photos and interleave other materials on large canvases.
+    let photoIndex=0,otherIndex=0;
+    while(photoIndex<photos.length||otherIndex<others.length){
+      if(photoIndex<photos.length){
+        const end=photoIndex+(photoIndex<FILE_TRANSFER_SLOTS?1:DETAIL_BATCH_SIZE);
+        void this.fetchDetails(photos.slice(photoIndex,end));
+        photoIndex=end;
+      }
+      if(otherIndex<others.length){
+        void this.fetchDetails(others.slice(otherIndex,otherIndex+DETAIL_BATCH_SIZE));
+        otherIndex+=DETAIL_BATCH_SIZE;
+      }
     }
   }
   private async fetchDetails(batch:[string,PendingDetail][]){

@@ -89,7 +89,7 @@ test('two photo regions share bytes while every metadata open remains authorized
  sources.dispose();await assert.rejects(sources.file(one,source),{name:'AbortError'});
 });
 
-test('visible photos can obtain read access while other card metadata is still pending',async()=>{
+test('the first photo transfers can start while another photo and document are pending',async()=>{
  const requests=[];
  const sources=new AnalysisSources({request:(_path,body)=>new Promise(resolve=>{
   requests.push({ids:body.evidenceRefIds,finish:()=>resolve({items:body.evidenceRefIds.map(id=>({
@@ -98,32 +98,36 @@ test('visible photos can obtain read access while other card metadata is still p
  })},'session');
  const read=(id,preview=false)=>sources.detail({id,revision:'fixed'},preview);
  const first=read('photo'),document=read('document'),opened=read('photo',true);
- const collapsed=read('collapsed'),second=read('second-photo',true);
- const pending=Promise.allSettled([first,document,opened,collapsed,second]);
+ const collapsed=read('collapsed'),second=read('second-photo',true),third=read('third-photo',true);
+ const pending=Promise.allSettled([first,document,opened,collapsed,second,third]);
  try{
   await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(requests.map(r=>r.ids),[['photo','second-photo'],['document','collapsed']]);
+  assert.deepEqual(requests.map(r=>r.ids),[['photo'],['document','collapsed'],['second-photo'],['third-photo']]);
+  requests[2].finish();requests[3].finish();
+  assert.equal((await second).evidenceRefId,'second-photo');
+  assert.equal((await third).evidenceRefId,'third-photo');
   requests[0].finish();
   assert.equal(await first,await opened);
-  assert.equal((await second).evidenceRefId,'second-photo');
   requests[1].finish();
   assert.equal((await document).evidenceRefId,'document');
   assert.equal((await collapsed).evidenceRefId,'collapsed');
   const reopened=read('photo',true);
   await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(requests[2].ids,['photo']);
-  requests[2].finish();
+  assert.deepEqual(requests[4].ids,['photo']);
+  requests[4].finish();
   assert.equal((await reopened).availability,'available');
  }finally{requests.forEach(r=>r.finish());sources.dispose();await pending;}
 });
 
 test('a canvas of photos still starts the document read before all photo batches finish',async()=>{
  const requests=[];
- let releasePhotos;
+ let releasePhotos,active=0,peak=0;
  const photosPending=new Promise(resolve=>{releasePhotos=resolve;});
  const sources=new AnalysisSources({request:async(_path,{evidenceRefIds})=>{
+  active++;peak=Math.max(peak,active);
   requests.push(evidenceRefIds);
   if(!evidenceRefIds.includes('document'))await photosPending;
+  active--;
   return {items:evidenceRefIds.map(id=>({evidenceRefId:id,availability:'available'}))};
  }},'session');
  const photos=Array.from({length:49},(_,index)=>sources.detail({id:'photo-'+index,revision:'fixed'},true));
@@ -131,10 +135,11 @@ test('a canvas of photos still starts the document read before all photo batches
  try{
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(requests[1],['document']);
+  assert.equal(peak,4);
   assert.equal((await document).availability,'available');
   releasePhotos();
   assert.equal((await Promise.all(photos)).length,49);
-  assert.ok(requests.every(ids=>ids.length<=12));
+  assert.deepEqual(requests.filter(ids=>!ids.includes('document')).map(ids=>ids.length),[1,1,12,12,12,11]);
  }finally{releasePhotos();await Promise.allSettled([...photos,document]);sources.dispose();}
 });
 
