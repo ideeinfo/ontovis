@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
 from tools.check_workbench_13002 import (
-    BrowserCheck, PASSWORD_ENV, SCRIPTS, USERNAME_ENV, isolated, public_13002, public_browser, verify,
+    BrowserCheck, PASSWORD_ENV, SCRIPTS, USERNAME_ENV, add_release_arguments, isolated, public_13002, public_browser, verify,
 )
 
 RECEIPT = 'workbench-release-check.json'
@@ -353,7 +353,7 @@ def timestamp():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase',choices=('candidate','activate','public'))
-    parser.add_argument('--release',required=True)
+    add_release_arguments(parser)
     parser.add_argument('--dist',required=True,type=Path)
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--playwright-cli',default='playwright-cli')
@@ -364,8 +364,6 @@ def main():
     parser.add_argument('--activation-command',nargs=argparse.REMAINDER,
                         help='Existing deployment command, supplied last for the activate phase')
     args = parser.parse_args()
-    if not re.fullmatch('[a-f0-9]{40}',args.release):
-        parser.error('--release requires the full git commit')
     if (args.phase=='activate') != bool(args.activation_command) or (args.phase=='activate') != bool(args.source_preflight):
         parser.error('Activate requires --source-preflight and --activation-command')
     if args.phase=='candidate' and not os.environ.get('ONTOVIS_ANALYSIS_TEST_DATABASE_URL'):
@@ -384,7 +382,8 @@ def main():
         return
 
     area = output/'public'
-    receipt = dict(mode='public',release=args.release,recordedAt=timestamp(),passed=False)
+    receipt = dict(mode='public',release=args.release,expectedBackendRelease=args.backend_release or args.release,
+                   recordedAt=timestamp(),passed=False)
     record(area,receipt)
     if not args.evidence_case:
         parser.error('Public checks require --evidence-case')
@@ -396,8 +395,8 @@ def main():
                 else require_candidate(args.dist,args.release,output))
     browser = BrowserCheck(cli,area,args.browser)
     try:
-        with public_browser(browser,origin,args.release) as role:
-            orders = public_13002(browser,role,origin,args.release,verified['indexSha256'])
+        with public_browser(browser,origin,args.release,args.backend_release) as role:
+            orders = public_13002(browser,role,origin,args.release,verified['indexSha256'],args.backend_release)
             verify(bool(orders),'The public 13002 browser check returned no receipt')
             if args.phase=='activate':
                 verify(orders.get('sourceRelease')==verified['sourceRelease'],

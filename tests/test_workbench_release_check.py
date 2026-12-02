@@ -4,9 +4,10 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from tools.check_workbench_13002 import BrowserCheck
+from apps.api.user_sessions import COOKIE
+from tools.check_workbench_13002 import BrowserCheck, PASSWORD_ENV, USERNAME_ENV, signed_in
 from tools.check_workbench_release import (RECEIPT, SOURCE_RELEASE_ENV, SOURCE_SERVICES, build_identity,
     candidate, load_evidence_case, promote, record)
 
@@ -29,6 +30,40 @@ class WorkbenchBrowserReleaseTests(unittest.TestCase):
 
     def promote(self):
         return promote(self.dist,self.release,self.output,self.command,self.source_command)
+
+    def test_public_login_pins_both_releases_before_using_the_account(self):
+        frontend, backend = 'a'*40, 'b'*40
+        origin = 'https://release-check.invalid'
+
+        def response(payload, headers=b''):
+            return Mock(returncode=0, stdout=b'HTTP/1.1 200 OK\r\n'+headers+b'\r\n'+json.dumps(payload).encode())
+
+        for served_front, served_back, expected_back, ok in (
+            (frontend, frontend, None, True), (frontend, backend, backend, True),
+            (frontend, backend, None, False), (frontend, frontend, backend, False),
+            (backend, backend, backend, False),
+        ):
+            with self.subTest(served_front=served_front, served_back=served_back, expected_back=expected_back):
+                replies = [
+                    response(dict(status='ok',frontendRelease=served_front,backendRelease=served_back)),
+                    response(dict(state='signedOut',sessionRevision=1)),
+                    response(dict(state='active',sessionRevision=2),
+                             f'Set-Cookie: {COOKIE}={uuid4().hex}; Secure; HttpOnly\r\n'.encode()),
+                    response(dict(state='signedOut')),
+                ]
+                with patch.dict('os.environ',{USERNAME_ENV:'fixture',PASSWORD_ENV:uuid4().hex}), \
+                        patch('tools.check_workbench_13002.subprocess.run',side_effect=replies) as request:
+                    if ok:
+                        with signed_in(origin,frontend,expected_back) as cookies:
+                            self.assertEqual(len(cookies),1)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'expected frontend and backend'):
+                            with signed_in(origin,frontend,expected_back):
+                                self.fail('Entered the rejected deployment')
+                paths=['/health','/api/session','/api/session/login','/api/session/logout'] if ok else ['/health']
+                self.assertEqual(len(request.call_args_list),len(paths))
+                for call,path in zip(request.call_args_list,paths):
+                    self.assertEqual(call.kwargs['input'].splitlines()[0],f'url = "{origin}{path}"'.encode())
 
     def test_independent_browser_closes_on_failure_while_the_conversation_stays_open(self):
         browser = BrowserCheck('unused', self.output, 'chrome')

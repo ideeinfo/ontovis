@@ -1,10 +1,10 @@
-async (page, {origin, release, indexSha256}) => {
+async (page, {origin, release, backendRelease = release, indexSha256}) => {
   const check = (value, message) => { if (!value) throw Error(message); };
   const healthResponse = await page.request.get(origin + '/health');
   check(healthResponse.ok(), 'Could not read the deployed version');
   const health = await healthResponse.json();
-  check(health.status === 'ok' && health.frontendRelease === release && health.backendRelease === release,
-    'The deployed version differs from the release under test');
+  check(health.status === 'ok' && health.frontendRelease === release && health.backendRelease === backendRelease,
+    'The deployed frontend or backend differs from the release under test');
   const active = await (await page.request.get(origin + '/api/session')).json();
   check(active.state === 'active', 'The browser session is not active');
   const projectRef = {ontobaseConnectionId:'ontobase-primary',projectCode:'Demo-PDS'};
@@ -118,7 +118,8 @@ async (page, {origin, release, indexSha256}) => {
   const after = await retained();
   check(JSON.stringify(after) === JSON.stringify(before), 'A previously saved order or analysis reference changed');
   return {equipment:label.split(' · ').at(-1),code:'13002',located:true,readOnly:true,cockpitWriteStatus:403,
-    sourceRelease:health.sourceRelease,datasetRevision:alarmSource.datasetRevision,orders:before,
+    frontendRelease:health.frontendRelease,backendRelease:health.backendRelease,sourceRelease:health.sourceRelease,
+    datasetRevision:alarmSource.datasetRevision,orders:before,
     alarmStates:{13001:['active','stale'],13002:['active','cleared'],views:['scene','device']}};
 
   async function retained() {

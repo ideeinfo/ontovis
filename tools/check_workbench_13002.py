@@ -28,6 +28,23 @@ def verify(condition, message):
         raise RuntimeError(message)
 
 
+def add_release_arguments(parser):
+    def commit(value):
+        if not re.fullmatch('[a-f0-9]{40}', value):
+            raise argparse.ArgumentTypeError('expected a full 40-character git SHA')
+        return value
+
+    parser.add_argument('--release', required=True, type=commit, help='Expected frontend release')
+    parser.add_argument('--backend-release', type=commit,
+                        help='Expected backend for public checks (defaults to --release)')
+
+
+def verify_public_versions(health, frontend_release, backend_release=None):
+    verify(health.get('status')=='ok' and health.get('frontendRelease')==frontend_release
+           and health.get('backendRelease')==(backend_release or frontend_release),
+           'The public site does not serve the expected frontend and backend releases')
+
+
 class BrowserCheck:
     def __init__(self, cli, output, browser):
         self.cli, self.output, self.browser = cli, output, browser
@@ -106,7 +123,7 @@ def isolated(browser, dist):
 
 
 @contextmanager
-def signed_in(origin, release):
+def signed_in(origin, release, backend_release=None):
     jar = SimpleCookie()
     env = {k:v for k,v in os.environ.items() if k not in (USERNAME_ENV, PASSWORD_ENV)}
 
@@ -131,9 +148,7 @@ def signed_in(origin, release):
             jar.load(value)
         return json.loads(body)
 
-    health = request('/health')
-    verify(health.get('status')=='ok' and health.get('frontendRelease')==health.get('backendRelease')==release,
-           'The public site does not serve the expected release')
+    verify_public_versions(request('/health'),release,backend_release)
     session = request('/api/session')
     active = request('/api/session/login',dict(username=os.environ[USERNAME_ENV],password=os.environ[PASSWORD_ENV],
                                                expectedSessionRevision=session['sessionRevision']))
@@ -178,8 +193,8 @@ def cookie_handoff(cookies):
 
 
 @contextmanager
-def public_browser(browser, origin, release):
-    with signed_in(origin,release) as cookies:
+def public_browser(browser, origin, release, backend_release=None):
+    with signed_in(origin,release,backend_release) as cookies:
         browser.open('public')
         with cookie_handoff(cookies) as url:
             browser.run('public', """async (page,url)=>{
@@ -190,28 +205,26 @@ def public_browser(browser, origin, release):
         yield 'public'
 
 
-def public_13002(browser, role, origin, release, index_sha=None):
+def public_13002(browser, role, origin, release, index_sha=None, backend_release=None):
     return browser.run(role,(SCRIPTS/'work_order_13002_public.js').read_text(),
-                       dict(origin=origin,release=release,indexSha256=index_sha))
+                       dict(origin=origin,release=release,backendRelease=backend_release or release,indexSha256=index_sha))
 
 
-def public(browser, origin, release, index_sha=None):
-    with public_browser(browser,origin,release) as role:
-        return public_13002(browser,role,origin,release,index_sha)
+def public(browser, origin, release, index_sha=None, backend_release=None):
+    with public_browser(browser,origin,release,backend_release) as role:
+        return public_13002(browser,role,origin,release,index_sha,backend_release)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=('candidate','public'))
-    parser.add_argument('--release',required=True,help='Full git SHA of the workbench release')
+    add_release_arguments(parser)
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--playwright-cli',default='playwright-cli')
     parser.add_argument('--browser',default='chrome')
     parser.add_argument('--dist',type=Path)
     parser.add_argument('--origin',default='https://vis.ontobase.ai')
     args = parser.parse_args()
-    if not re.fullmatch('[a-f0-9]{40}',args.release):
-        parser.error('--release requires a full git SHA')
     if args.mode=='candidate' and (args.dist is None or not os.environ.get('ONTOVIS_ANALYSIS_TEST_DATABASE_URL')):
         parser.error('Candidate check requires --dist and a disposable ONTOVIS_ANALYSIS_TEST_DATABASE_URL')
     origin = args.origin.rstrip('/')
@@ -231,7 +244,8 @@ def main():
                 results = isolated(browser,args.dist)
                 receipt['indexSha256'] = sha256((args.dist/'index.html').read_bytes()).hexdigest()
             else:
-                results = public(browser,origin,args.release)
+                receipt['expectedBackendRelease'] = args.backend_release or args.release
+                results = public(browser,origin,args.release,backend_release=args.backend_release)
         finally:
             browser.close()
         verify(bool(results),'Missing browser check results')
