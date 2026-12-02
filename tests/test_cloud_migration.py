@@ -3,12 +3,13 @@ import json
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import tarfile
 import tempfile
 import unittest
 from uuid import uuid4
 
 from tools.build_workbench import stage_media
-from tools.cloud_project_assets import inventory
+from tools.cloud_project_assets import export_archive, inventory
 from tools.prepare_cloudflare_release import prepare
 
 
@@ -47,6 +48,29 @@ class ProductionPackageTests(unittest.TestCase):
 
 
 class AssetInventoryTests(unittest.TestCase):
+    def test_archive_is_private_verified_and_never_replaces_an_existing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp) / 'library'
+            library.mkdir()
+            (library / 'fixed').write_bytes(b'abc')
+            (library / 'unrelated').write_bytes(b'other')
+            archive = Path(tmp) / 'export.tar'
+            manifest = {'files': [{'path': 'fixed', 'sha256': hashlib.sha256(b'abc').hexdigest(), 'bytes': 3}]}
+            export_archive(library, manifest, archive)
+            self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+            with tarfile.open(archive) as packed:
+                self.assertEqual(packed.getnames(), ['manifest.json', 'fixed'])
+                self.assertEqual(json.load(packed.extractfile('manifest.json')), manifest)
+                self.assertEqual(packed.extractfile('fixed').read(), b'abc')
+            for target in (archive, library / 'nested.tar'):
+                with self.assertRaisesRegex(ValueError, 'new archive'):
+                    export_archive(library, manifest, target)
+            (library / 'fixed').write_bytes(b'xyz')
+            partial = Path(tmp) / 'partial.tar'
+            with self.assertRaisesRegex(ValueError, 'differs from its fixed revision'):
+                export_archive(library, manifest, partial)
+            self.assertFalse(partial.exists())
+
     def test_scope_digest_and_saved_references_control_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

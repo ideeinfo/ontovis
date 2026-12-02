@@ -3,11 +3,14 @@ import argparse
 from collections import Counter
 from contextlib import closing
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import tarfile
+from tempfile import NamedTemporaryFile
 from uuid import UUID
 from apps.api.terrain_library import BASE_ARTIFACTS, OPTIONAL_ARTIFACTS
 
@@ -95,10 +98,46 @@ def inventory(library: Path, connection: str, project: str):
             'bytes': sum(row['bytes'] for row in rows), 'files': rows}
 
 
+def export_archive(library: Path, manifest: dict, destination: Path):
+    library = library.resolve(strict=True)
+    if destination.exists() or destination.is_symlink() or destination.parent.resolve().is_relative_to(library):
+        raise ValueError('Choose a new archive outside the project library.')
+    rows = manifest['files']
+    with NamedTemporaryFile(dir=destination.parent) as temporary:
+        with tarfile.open(fileobj=temporary, mode='w') as archive:
+            data = json.dumps(manifest, indent=2).encode() + b'\n'
+            entry = tarfile.TarInfo('manifest.json')
+            entry.size = len(data)
+            archive.addfile(entry, BytesIO(data))
+            for row in rows:
+                path = library / row['path']
+                if Path(row['path']).is_absolute() or not path.is_relative_to(library) or path.resolve(strict=True) != path or not path.is_file():
+                    raise ValueError('Invalid project file in archive')
+                entry = tarfile.TarInfo(row['path'])
+                entry.size = row['bytes']
+                with path.open('rb') as source:
+                    if os.fstat(source.fileno()).st_size != entry.size:
+                        raise ValueError('Source size changed during export')
+                    archive.addfile(entry, source)
+        temporary.seek(0)
+        with tarfile.open(fileobj=temporary, mode='r:') as checked:
+            if checked.getnames() != ['manifest.json', *(row['path'] for row in rows)]:
+                raise ValueError('Archive contents differ from the project manifest')
+            for row in rows:
+                with checked.extractfile(row['path']) as stream:
+                    if hashlib.file_digest(stream, 'sha256').hexdigest() != row['sha256']:
+                        raise ValueError('Archived file differs from its fixed revision')
+        os.link(temporary.name, destination)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--library', type=Path, required=True)
     parser.add_argument('--connection', required=True)
     parser.add_argument('--project', required=True)
+    parser.add_argument('--export-tar', type=Path, help='Write a verified private archive to a new path.')
     args = parser.parse_args()
-    print(json.dumps(inventory(args.library, args.connection, args.project), indent=2))
+    manifest = inventory(args.library, args.connection, args.project)
+    if args.export_tar:
+        export_archive(args.library, manifest, args.export_tar)
+    print(json.dumps(manifest, indent=2))
