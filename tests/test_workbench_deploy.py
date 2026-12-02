@@ -27,6 +27,23 @@ def location_for(path):
 
 
 class WorkbenchDeploymentTests(unittest.TestCase):
+    def test_test_origin_matches_nginx_session_service_and_release_checks(self):
+        origin = 'https://testvis.ontobase.ai'
+        nginx = (ROOT / 'deploy/nginx-workbench.conf').read_text()
+        site, old_bookmarks = nginx.rsplit('server {', 1)
+        self.assertIn('server_name testvis.ontobase.ai;', site)
+        self.assertIn('listen 443 ssl;', site)
+        self.assertIn('/live/testvis.ontobase.ai/fullchain.pem;', site)
+        self.assertIn('if ($host != testvis.ontobase.ai) { return 421; }', site)
+        self.assertIn('server_name vis.ontobase.ai;', old_bookmarks)
+        self.assertIn('return 302 ' + origin + '/;', old_bookmarks)
+        self.assertIn('location / { return 410; }', old_bookmarks)
+        self.assertNotIn('proxy_pass', old_bookmarks)
+        for name in ('ontovis-workbench.service', 'ontovis-workbench-postgres.conf'):
+            self.assertIn('--origin ' + origin + ' ', (ROOT / 'deploy' / name).read_text())
+        for name in ('check_workbench_release.py', 'check_workbench_13002.py'):
+            self.assertIn("default='" + origin + "'", (ROOT / 'tools' / name).read_text())
+
     def test_regional_directory_uses_the_bounded_project_read_proxy(self):
         path='/api/workbench/regional-catalog'
         self.assertEqual(location_for(path),location_for('/api/workbench/projects/access'))

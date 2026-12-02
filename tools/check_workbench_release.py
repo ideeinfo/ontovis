@@ -358,7 +358,7 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--playwright-cli',default='playwright-cli')
     parser.add_argument('--browser',default='chrome')
-    parser.add_argument('--origin',default='https://vis.ontobase.ai')
+    parser.add_argument('--origin',default='https://testvis.ontobase.ai')
     parser.add_argument('--evidence-case',type=Path,help='Private JSON manifest of the fixed 13001 acceptance canvas')
     parser.add_argument('--source-preflight',type=Path,help='Source runtime and compatibility probe executable before activation')
     parser.add_argument('--activation-command',nargs=argparse.REMAINDER,

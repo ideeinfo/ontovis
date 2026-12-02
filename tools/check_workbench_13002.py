@@ -223,7 +223,7 @@ def main():
     parser.add_argument('--playwright-cli',default='playwright-cli')
     parser.add_argument('--browser',default='chrome')
     parser.add_argument('--dist',type=Path)
-    parser.add_argument('--origin',default='https://vis.ontobase.ai')
+    parser.add_argument('--origin',default='https://testvis.ontobase.ai')
     args = parser.parse_args()
     if args.mode=='candidate' and (args.dist is None or not os.environ.get('ONTOVIS_ANALYSIS_TEST_DATABASE_URL')):
         parser.error('Candidate check requires --dist and a disposable ONTOVIS_ANALYSIS_TEST_DATABASE_URL')
